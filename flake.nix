@@ -73,7 +73,6 @@
         web = with pkgs; [
           # book
           mdbook
-          mdbook-admonish
           mdbook-footnote.defaultPackage.${system}
 
           # website
