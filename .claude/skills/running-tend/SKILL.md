@@ -72,6 +72,18 @@ that one compilation unit, not the workspace — other crates and targets stay
 unchecked. Name the unit that was verified rather than repeating #6219's "clean
 across the workspace".
 
+The bump also invalidates the `sha256` that `flake.nix` passes to fenix's
+`fromToolchainFile`: it is the flat hash of that channel's manifest, so each
+version needs its own. Push the new hash to the bump PR alongside any lint
+fixes; nothing in CI builds the flake, so a stale hash fails only in
+`nix develop`:
+
+```sh
+V=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+echo "sha256-$(curl -sfL "https://static.rust-lang.org/dist/channel-rust-$V.toml" \
+  | openssl dgst -sha256 -binary | base64)"
+```
+
 ## Verifying a change to the .NET binding
 
 `prqlc/bindings/dotnet/` builds and tests from a session, but one sandbox
