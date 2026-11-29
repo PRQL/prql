@@ -80,8 +80,10 @@ fixes; nothing in CI builds the flake, so a stale hash fails only in
 
 ```sh
 V=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-curl -sfL "https://static.rust-lang.org/dist/channel-rust-$V.toml" -o "$TMPDIR/channel.toml" &&
-  echo "sha256-$(openssl dgst -sha256 -binary "$TMPDIR/channel.toml" | base64)"
+F=$(mktemp) &&
+  curl -sfL "https://static.rust-lang.org/dist/channel-rust-$V.toml" -o "$F" &&
+  echo "sha256-$(openssl dgst -sha256 -binary "$F" | base64)"
+rm -f "$F"
 ```
 
 ## Verifying a change to the .NET binding
