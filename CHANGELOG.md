@@ -353,6 +353,9 @@
 
 **Documentation**:
 
+- The Prefect integration page runs the compiled query through
+  `prefect-sqlalchemy`'s `SqlAlchemyConnector` rather than Prefect 1.x's
+  `PostgresExecute`, which current Prefect no longer ships. (@prql-bot, #6629)
 - The Python binding README lists the `display` option of `CompileOptions` and
   marks `color` as deprecated. (@prql-bot, #6460)
 - The JavaScript binding README documents an error's `span` as the
