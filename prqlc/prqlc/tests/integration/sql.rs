@@ -1177,6 +1177,43 @@ fn test_intersect_09() {
 }
 
 #[test]
+fn test_intersect_10() {
+    // `b`'s columns are unknown, so `SELECT * FROM b` may return more columns
+    // than the join compares; a semi-join on one column must stay a join.
+    assert_snapshot!(compile(r#"
+    from a
+    join b (==id)
+    select {a.id}
+    "#).unwrap(), @"
+    SELECT
+      a.id
+    FROM
+      a
+      INNER JOIN b ON a.id = b.id
+    ");
+}
+
+#[test]
+fn test_remove_08() {
+    // As in `test_intersect_10`, an anti-join against a table with unknown
+    // columns must stay a join rather than become `EXCEPT ... SELECT *`.
+    assert_snapshot!(compile(r#"
+    from a
+    join side:left b (==id)
+    filter b.id == null
+    select {a.id}
+    "#).unwrap(), @"
+    SELECT
+      a.id
+    FROM
+      a
+      LEFT OUTER JOIN b ON a.id = b.id
+    WHERE
+      b.id IS NULL
+    ");
+}
+
+#[test]
 fn test_remove_07() {
     // Extra conditions in the join or the null-check filter must not be
     // dropped by rewriting into EXCEPT.
@@ -1913,6 +1950,24 @@ fn test_in_no_values() {
       employees
     WHERE
       false
+    ");
+}
+
+#[test]
+fn test_in_values_case() {
+    assert_snapshot!((compile(r#"
+    from employees
+    filter ((case [title == "CEO" => 1, true => 2]) | in [1, 3])
+    "#).unwrap()), @"
+    SELECT
+      *
+    FROM
+      employees
+    WHERE
+      CASE
+        WHEN title = 'CEO' THEN 1
+        ELSE 2
+      END IN (1, 3)
     ");
 }
 
@@ -3115,6 +3170,39 @@ fn test_distinct_09() {
       _expr_0 <= 1
     ORDER BY
       billing_city
+    ");
+}
+
+#[test]
+fn test_distinct_10() {
+    // `b` is dropped by the final select but still read by the filter, so the
+    // relation applying DISTINCT outputs it too. `DISTINCT a, b` would keep a
+    // row per distinct `(a, b)` rather than one per `a`.
+    assert_snapshot!(compile("
+    from t
+    select {a, b}
+    group {a} (take 1)
+    filter b > 0
+    select {a}
+    ").unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        a,
+        b,
+        ROW_NUMBER() OVER (
+          PARTITION BY
+            a) AS _expr_0
+      FROM
+        t
+    )
+    SELECT
+      a
+    FROM
+      table_0
+    WHERE
+      _expr_0 <= 1
+      AND b > 0
     ");
 }
 
@@ -5860,7 +5948,34 @@ fn test_read_parquet_duckdb() {
     "
     );
 
-    // TODO: `from x=(read_parquet 'x.parquet')` currently fails
+    // An aliased `read_parquet` call can be referenced by its alias
+    assert_snapshot!(compile(r#"
+    from x=(std.read_parquet 'x.parquet')
+    join y=(std.read_parquet 'y.parquet') (x.foo == y.foo)
+    select {x.foo, y.bar}
+    "#).unwrap(),
+        @"
+    WITH
+    table_0 AS (
+      SELECT
+        *
+      FROM
+        read_parquet('x.parquet')
+    ),
+    table_1 AS (
+      SELECT
+        *
+      FROM
+        read_parquet('y.parquet')
+    )
+    SELECT
+      table_0.foo,
+      table_1.bar
+    FROM
+      table_0
+      INNER JOIN table_1 ON table_0.foo = table_1.foo
+    "
+    );
 }
 
 #[test]
@@ -7899,6 +8014,77 @@ fn test_group_with_only_sort() {
       *
     FROM
       employees AS a
+    ");
+}
+
+#[test]
+fn test_group_with_only_sort_then_transform() {
+    // A group whose only step is `sort` drops the sort, but the group's `by`
+    // columns must still be lowered: the group's lineage, and so every later
+    // transform, references them.
+    assert_snapshot!(compile(r###"
+    from t
+    group a (sort b)
+    take 1
+    "###).unwrap(), @"
+    SELECT
+      *
+    FROM
+      t
+    LIMIT
+      1
+    ");
+
+    assert_snapshot!(compile(r###"
+    from t
+    group a (sort b)
+    derive {c = 1}
+    "###).unwrap(), @"
+    SELECT
+      *,
+      1 AS c
+    FROM
+      t
+    ");
+
+    assert_snapshot!(compile(r###"
+    from t
+    group a (sort b)
+    select {a, b}
+    "###).unwrap(), @"
+    SELECT
+      a,
+      b
+    FROM
+      t
+    ");
+
+    // Also when the group's input is itself a transform.
+    assert_snapshot!(compile(r###"
+    from t
+    select {a, b}
+    group a (sort b)
+    "###).unwrap(), @"
+    SELECT
+      a,
+      b
+    FROM
+      t
+    ");
+
+    assert_snapshot!(compile(r###"
+    from t
+    derive {c = 1}
+    group a (sort b)
+    take 1
+    "###).unwrap(), @"
+    SELECT
+      *,
+      1 AS c
+    FROM
+      t
+    LIMIT
+      1
     ");
 }
 
