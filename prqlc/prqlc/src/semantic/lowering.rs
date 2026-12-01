@@ -832,11 +832,8 @@ impl Lowerer {
                     res.extend(self.find_except_ids(e)?);
                 }
                 // A nested complement (`!{!{a}}`).
-                (pl::ExprKind::All { .. }, _) => {
-                    let pl::ExprKind::All { within, except } = e.kind else {
-                        unreachable!()
-                    };
-                    res.extend(self.find_selected_all(*within, Some(*except))?);
+                (pl::ExprKind::All { within, except }, _) => {
+                    res.extend(self.find_selected_all(*within.clone(), Some(*except.clone()))?);
                 }
                 _ => {
                     return Err(
