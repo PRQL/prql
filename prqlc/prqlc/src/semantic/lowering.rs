@@ -827,6 +827,10 @@ impl Lowerer {
                             .with_span(except.span)?,
                     );
                 }
+                // A relation name (`!{u}`) or a nested tuple (`!{ {a, b} }`).
+                (pl::ExprKind::Tuple(_), _) => {
+                    res.extend(self.find_except_ids(e)?);
+                }
                 _ => {
                     return Err(
                         Error::new_simple("columns to exclude must be referenced by name")
