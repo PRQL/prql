@@ -5268,6 +5268,18 @@ fn test_exclude_relation_and_nested_tuple() {
     FROM
       t
     ");
+
+    // A nested complement excludes everything but its own exclusions.
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{!{a}}
+    "#).unwrap(), @"
+    SELECT
+      a
+    FROM
+      t
+    ");
 }
 
 #[test]

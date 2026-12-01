@@ -831,6 +831,13 @@ impl Lowerer {
                 (pl::ExprKind::Tuple(_), _) => {
                     res.extend(self.find_except_ids(e)?);
                 }
+                // A nested complement (`!{!{a}}`).
+                (pl::ExprKind::All { .. }, _) => {
+                    let pl::ExprKind::All { within, except } = e.kind else {
+                        unreachable!()
+                    };
+                    res.extend(self.find_selected_all(*within, Some(*except))?);
+                }
                 _ => {
                     return Err(
                         Error::new_simple("columns to exclude must be referenced by name")
