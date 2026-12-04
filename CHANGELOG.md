@@ -353,6 +353,9 @@
 
 **Documentation**:
 
+- The identifiers reference page describes the `.` lookup operator as
+  retrieving a field from a tuple, rather than a tuple from a field.
+  (@prql-bot, #6646)
 - The Prefect integration page runs the compiled query through
   `prefect-sqlalchemy`'s `SqlAlchemyConnector` rather than Prefect 1.x's
   `PostgresExecute`, which current Prefect no longer ships. (@prql-bot, #6629)
