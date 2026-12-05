@@ -3,7 +3,6 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
-use std::str::FromStr;
 
 use insta_cmd::assert_cmd_snapshot;
 use insta_cmd::get_cargo_bin;
@@ -168,8 +167,12 @@ fn compile_help() {
 
 #[test]
 fn long_query() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    let debug_log = temp_dir.path().join("log_test.html");
+
     assert_cmd_snapshot!(prqlc_command()
-        .args(["compile", "--hide-signature-comment", "--debug-log=log_test.html"])
+        .args(["compile", "--hide-signature-comment"])
+        .arg(format!("--debug-log={}", debug_log.display()))
         .pass_stdin(r#"
 let long_query = (
   from employees
@@ -266,20 +269,22 @@ from long_query
     ");
 
     // don't check the contents, they are very prone to change
-    assert!(PathBuf::from_str("./log_test.html").unwrap().is_file());
+    assert!(debug_log.is_file());
 }
 
 #[test]
 fn compile_project() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    let debug_log = temp_dir.path().join("log_test.json");
     let mut cmd = prqlc_command();
     cmd.args([
         "compile",
         "--hide-signature-comment",
-        "--debug-log=log_test.json",
         project_path().to_str().unwrap(),
         "-",
         "main",
     ]);
+    cmd.arg(format!("--debug-log={}", debug_log.display()));
 
     assert_cmd_snapshot!(cmd, @"
     success: true
@@ -326,7 +331,7 @@ fn compile_project() {
     ");
 
     // don't check the contents, they are very prone to change
-    assert!(PathBuf::from_str("./log_test.json").unwrap().is_file());
+    assert!(debug_log.is_file());
 
     assert_cmd_snapshot!(prqlc_command()
       .args([
