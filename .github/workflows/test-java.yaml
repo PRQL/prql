@@ -61,6 +61,24 @@ jobs:
             hashFiles('prqlc/bindings/java/java/pom.xml',
             'prqlc/bindings/java/java/.mvn/wrapper/maven-wrapper.properties') }}
           restore-keys: ${{ runner.os }}-maven-
+      # The cache is evicted when the repository's caches outgrow their budget
+      # (#6642), and a run without it downloads everything again. Retry the
+      # run when Maven Central answers 429; files fetched before the 429 stay
+      # in `~/.m2`, so each attempt resumes where the last stopped. Any other
+      # failure fails at once.
       - name: Maven test
         working-directory: prqlc/bindings/java/java/
-        run: ./mvnw test
+        shell: bash
+        run: |
+          for attempt in 1 2 3 4; do
+            status=0
+            ./mvnw -B test 2>&1 | tee "$RUNNER_TEMP/mvn.log" || status=${PIPESTATUS[0]}
+            [ "$status" -eq 0 ] && exit 0
+            if ! grep -qE 'response code: 429|429 Too Many Requests' "$RUNNER_TEMP/mvn.log"; then
+              exit "$status"
+            fi
+            [ "$attempt" -eq 4 ] && break
+            echo "::warning::Maven Central returned 429 on attempt $attempt; retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
+          exit "$status"
