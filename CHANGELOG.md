@@ -29,6 +29,9 @@
 
 **Fixes**:
 
+- An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
+  columns to exclude must be referenced by name, rather than silently ignoring
+  the parts that aren't column names. (@prql-bot, #6635)
 - `select x = sum salary` reports too many arguments to `select`, with a hint to
   parenthesize the call, rather than ``Unknown name `salary` ``; and
   `filter foo | in 5..10` points at the step that turns the relation into a

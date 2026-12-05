@@ -5244,6 +5244,45 @@ fn test_exclude_columns_06() {
 }
 
 #[test]
+fn test_exclude_relation_and_nested_tuple() {
+    // A relation name and a nested tuple resolve to tuples, not identifiers.
+    assert_snapshot!(compile(r#"
+    from t
+    join u (==id)
+    select !{u}
+    "#).unwrap(), @"
+    SELECT
+      t.*
+    FROM
+      t
+      INNER JOIN u ON t.id = u.id
+    ");
+
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{ {a, b} }
+    "#).unwrap(), @"
+    SELECT
+      c
+    FROM
+      t
+    ");
+
+    // A nested complement excludes everything but its own exclusions.
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{!{a}}
+    "#).unwrap(), @"
+    SELECT
+      a
+    FROM
+      t
+    ");
+}
+
+#[test]
 fn test_exclude_columns_07() {
     assert_snapshot!(compile(r#"
     prql target:sql.duckdb
