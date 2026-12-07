@@ -947,6 +947,38 @@ fn test_relation_literal_invalid_shape() {
 }
 
 #[test]
+fn test_exclude_non_identifier() {
+    // Previously dropped silently, compiling to `SELECT a, b, c FROM t`.
+    assert_snapshot!(compile(r###"
+    from t
+    select {a, b, c}
+    select !{a + 1}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :4:14 ]
+       │
+     4 │     select !{a + 1}
+       │              ──┬──
+       │                ╰──── columns to exclude must be referenced by name
+    ───╯
+    ");
+
+    assert_snapshot!(compile(r###"
+    from t
+    select {a, b, c}
+    select !{a, 3}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :4:17 ]
+       │
+     4 │     select !{a, 3}
+       │                 ┬
+       │                 ╰── columns to exclude must be referenced by name
+    ───╯
+    ");
+}
+
+#[test]
 fn test_tuple_type_unpack_not_last() {
     assert_snapshot!(compile(r###"
     type t = {a = int, ..text, b = int}
