@@ -874,30 +874,33 @@ impl Lowerer {
 
         let mut res = HashSet::new();
         for e in fields {
-            if e.target_id.is_none() {
-                continue;
-            }
-
-            let id = e.target_id.unwrap();
-            match e.kind {
-                pl::ExprKind::Ident(_) if e.ty.as_ref().is_some_and(|x| x.kind.is_tuple()) => {
+            // The resolver sets `target_id` only on identifiers, so any other
+            // expression (`a + 1`, a literal, ...) can't name a column to exclude.
+            match (&e.kind, e.target_id) {
+                (pl::ExprKind::Ident(_), Some(_))
+                    if e.ty.as_ref().is_some_and(|x| x.kind.is_tuple()) =>
+                {
                     res.extend(self.find_selected_all(e, None).with_span(except.span)?);
                 }
-                pl::ExprKind::Ident(ident) => {
+                (pl::ExprKind::Ident(ident), Some(id)) => {
                     res.insert(
                         self.lookup_cid(id, Some(&ident.name))
                             .with_span(except.span)?,
                     );
                 }
-                pl::ExprKind::All { within, except } => {
-                    res.extend(self.find_selected_all(*within, Some(*except))?)
+                // A relation name (`!{u}`) or a nested tuple (`!{ {a, b} }`).
+                (pl::ExprKind::Tuple(_), _) => {
+                    res.extend(self.find_except_ids(e)?);
+                }
+                // A nested complement (`!{!{a}}`).
+                (pl::ExprKind::All { within, except }, _) => {
+                    res.extend(self.find_selected_all(*within.clone(), Some(*except.clone()))?);
                 }
                 _ => {
-                    return Err(Error::new(Reason::Expected {
-                        who: None,
-                        expected: "an identifier".to_string(),
-                        found: write_pl(e),
-                    }));
+                    return Err(
+                        Error::new_simple("columns to exclude must be referenced by name")
+                            .with_span(e.span),
+                    );
                 }
             }
         }
