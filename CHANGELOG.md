@@ -29,6 +29,12 @@
 
 **Fixes**:
 
+- On `sql.mssql`, date, time and timestamp literals compile to
+  `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
+  and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
+  adding an interval compiles to `DATETIME(d, '+3 days')`. Both previously
+  emitted `INTERVAL` and typed literals these databases reject. (@prql-bot,
+  #6662)
 - An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
   columns to exclude must be referenced by name, rather than silently ignoring
   the parts that aren't column names. (@prql-bot, #6635)
