@@ -28,7 +28,8 @@ asking permission first) still applies when the target shows no agent signals.
 
 ## CI structure
 
-- Main CI workflow: `tests` (watched by tend-ci-fix)
+- Main CI workflow: `tests` (watched by tend-ci-failures, which files a report
+  issue on a failed run on `main`; opening it starts tend-triage to work it)
 - Dependency management: Dependabot opens dependency PRs; tend-weekly reviews
   them and runs the tasks under Weekly maintenance below.
 - **tend's own action is excluded from Dependabot** (`max-sixty/tend` is in the
@@ -70,6 +71,20 @@ Then scope the resulting claim to match the command: a clean run there clears
 that one compilation unit, not the workspace — other crates and targets stay
 unchecked. Name the unit that was verified rather than repeating #6219's "clean
 across the workspace".
+
+The bump also invalidates the `sha256` that `flake.nix` passes to fenix's
+`fromToolchainFile`: it is the flat hash of that channel's manifest, so each
+version needs its own. Push the new hash to the bump PR alongside any lint
+fixes; nothing in CI builds the flake, so a stale hash fails only in
+`nix develop`:
+
+```sh
+V=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+F=$(mktemp) &&
+  curl -sfL "https://static.rust-lang.org/dist/channel-rust-$V.toml" -o "$F" &&
+  echo "sha256-$(openssl dgst -sha256 -binary "$F" | base64)"
+rm -f "$F"
+```
 
 ## Verifying a change to the .NET binding
 
