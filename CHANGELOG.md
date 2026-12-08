@@ -29,6 +29,12 @@
 
 **Fixes**:
 
+- On `sql.mssql`, date, time and timestamp literals compile to
+  `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
+  and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
+  adding an interval compiles to `DATETIME(d, '+3 days')`. Both previously
+  emitted `INTERVAL` and typed literals these databases reject. (@prql-bot,
+  #6662)
 - Window functions after `group {}` keep an earlier `sort`, matching the final
   `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
   (@prql-bot, #6661)
