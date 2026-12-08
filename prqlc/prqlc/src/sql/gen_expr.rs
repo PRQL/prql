@@ -487,7 +487,15 @@ fn translate_interval_arithmetic(
     let (name, args) = if is_mssql {
         // https://learn.microsoft.com/en-us/sql/t-sql/functions/dateadd-transact-sql
         // DATEADD's dateparts are PRQL's units in the singular: `days` → `day`
-        let datepart = vau.unit.trim_end_matches('s');
+        let datepart = match vau.unit.as_str() {
+            unit @ ("years" | "months" | "weeks" | "days" | "hours" | "minutes" | "seconds"
+            | "milliseconds" | "microseconds") => unit.trim_end_matches('s'),
+            unit => {
+                return Err(Error::new_simple(format!(
+                    "Unsupported interval unit: {unit}"
+                )))
+            }
+        };
         let date = translate_expr(date.clone(), ctx)?.into_ast();
         (
             "DATEADD",
