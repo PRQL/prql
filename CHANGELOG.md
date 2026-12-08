@@ -35,6 +35,11 @@
   adding an interval compiles to `DATETIME(d, '+3 days')`. Both previously
   emitted `INTERVAL` and typed literals these databases reject. (@prql-bot,
   #6662)
+- Window functions after `group {}` keep an earlier `sort`, matching the final
+  `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
+  (@prql-bot, #6661)
+- Window functions after an `aggregate` no longer order by a column that the
+  aggregate removed, which produced invalid SQL. (@prql-bot, #6661)
 - An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
   columns to exclude must be referenced by name, rather than silently ignoring
   the parts that aren't column names. (@prql-bot, #6635)
@@ -160,6 +165,8 @@
 - `first` and `last` respect the window frame: an explicit `window rows:...` was
   previously dropped, and `last` inside `group (sort ...)` returned the current
   row's value rather than the group's last. (@prql-bot, #6435)
+- `date.trunc` on the `sql.mysql` target now raises a compile error rather than
+  emitting `DATE_TRUNC`, which MySQL doesn't have. (@prql-bot, #6434)
 - A `loop` directly inside another `loop`'s step is reported as an error instead
   of compiling to two recursive CTEs that reference each other, which databases
   reject. (@prql-bot, #6432)
