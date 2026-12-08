@@ -486,22 +486,8 @@ fn translate_interval_arithmetic(
 
     let (name, args) = if is_mssql {
         // https://learn.microsoft.com/en-us/sql/t-sql/functions/dateadd-transact-sql
-        let datepart = match vau.unit.as_str() {
-            "years" => "year",
-            "months" => "month",
-            "weeks" => "week",
-            "days" => "day",
-            "hours" => "hour",
-            "minutes" => "minute",
-            "seconds" => "second",
-            "milliseconds" => "millisecond",
-            "microseconds" => "microsecond",
-            unit => {
-                return Err(Error::new_simple(format!(
-                    "Unsupported interval unit: {unit}"
-                )))
-            }
-        };
+        // DATEADD's dateparts are PRQL's units in the singular: `days` → `day`
+        let datepart = vau.unit.trim_end_matches('s');
         let date = translate_expr(date.clone(), ctx)?.into_ast();
         (
             "DATEADD",
@@ -2037,6 +2023,21 @@ mod test {
          4 │         select {a = x + 5milliseconds}
            │                         ──────┬──────
            │                               ╰──────── `milliseconds` intervals are not supported on sql.sqlite, whose `DATETIME` keeps whole seconds
+        ───╯
+        ");
+
+        let query = r#"
+        prql target:sql.sqlite
+        from t
+        select {a = x + 2000000000000000000weeks}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap_err(), @"
+        Error:
+           ╭─[ :4:25 ]
+           │
+         4 │         select {a = x + 2000000000000000000weeks}
+           │                         ────────────┬───────────
+           │                                     ╰───────────── Interval `2000000000000000000weeks` is too large
         ───╯
         ");
     }
