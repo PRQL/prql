@@ -28,17 +28,14 @@ jobs:
     steps:
       - name: 📂 Checkout code
         uses: actions/checkout@v7
+      # Writes the wheel to `target/python`, where the noxfile's
+      # `--find-links` reads it.
       - name: Build wheel
         uses: ./.github/actions/build-python
         with:
           target: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64' || '' }}
           package: prqlc-python
           profile: dev
-      - uses: actions/download-artifact@v8
-        with:
-          # `*` covers all targets (we could make this explicit...)
-          pattern: prqlc-python-${{ runner.os }}-*-dev
-          path: target/python
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
