@@ -29,6 +29,11 @@
 
 **Fixes**:
 
+- Window functions after `group {}` keep an earlier `sort`, matching the final
+  `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
+  (@prql-bot, #6661)
+- Window functions after an `aggregate` no longer order by a column that the
+  aggregate removed, which produced invalid SQL. (@prql-bot, #6661)
 - An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
   columns to exclude must be referenced by name, rather than silently ignoring
   the parts that aren't column names. (@prql-bot, #6635)
