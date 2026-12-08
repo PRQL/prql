@@ -204,6 +204,12 @@ impl PlFold for Flattener {
                     self.sort.clone()
                 };
 
+                // An aggregate leaves one row per partition, so the earlier order
+                // doesn't carry past it; its sort columns may not even exist anymore.
+                if matches!(kind, TransformKind::Aggregate { .. }) {
+                    self.sort.clear();
+                }
+
                 ExprKind::TransformCall(TransformCall {
                     input: Box::new(input),
                     kind: Box::new(kind),
@@ -305,6 +311,52 @@ mod tests {
           ROW_NUMBER() OVER () AS r
         FROM
           t
+        ");
+    }
+
+    #[test]
+    fn test_aggregate_drops_sort_for_windows() {
+        // The aggregate removes `x`, so later window functions can't order by it.
+        let query = r#"
+        from t
+        sort x
+        group {} (aggregate {c = count this})
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            COUNT(*) AS c
+          FROM
+            t
+        )
+        SELECT
+          c,
+          ROW_NUMBER() OVER () AS r
+        FROM
+          table_0
+        ");
+
+        let query = r#"
+        from t
+        sort x
+        aggregate {c = count this}
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            COUNT(*) AS c
+          FROM
+            t
+        )
+        SELECT
+          c,
+          ROW_NUMBER() OVER () AS r
+        FROM
+          table_0
         ");
     }
 }
