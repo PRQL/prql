@@ -530,8 +530,21 @@ fn translate_interval_arithmetic(
             }
         };
         let date = translate_expr(date.clone(), ctx)?.into_ast();
+        // SQLite compares dates as text, so `DATETIME`'s `2020-01-02 00:00:00`
+        // doesn't equal a date column's `2020-01-02`. When the operand is
+        // known to be a date (a date literal, or a nested `DATE(…)` from
+        // here) and the unit keeps it one, stay with `DATE`.
+        let is_date = matches!(
+            &date,
+            sql_ast::Expr::Function(Function { name, .. }) if name.to_string() == "DATE"
+        );
+        let keeps_date = matches!(unit, "years" | "months" | "days");
         (
-            "DATETIME",
+            if is_date && keeps_date {
+                "DATE"
+            } else {
+                "DATETIME"
+            },
             vec![
                 date,
                 sql_ast::Expr::Value(Value::SingleQuotedString(format!("{n:+} {unit}")).into()),
@@ -826,10 +839,7 @@ fn translate_datetime_literal_with_mssql_cast(
         sql_ast::DataType::Date => ("DATE", value),
         sql_ast::DataType::Time(..) => ("TIME", value),
         sql_ast::DataType::Timestamp(..) => {
-            let offset = Regex::new(r"([+-]\d{2}):?(\d{2})$").unwrap();
-            if let Some(groups) = offset.captures(&value) {
-                let replacement = format!("{}:{}", &groups[1], &groups[2]);
-                let value = offset.replace(&value, replacement.as_str()).to_string();
+            if let Some(value) = with_colon_in_offset(&value) {
                 ("DATETIMEOFFSET", value)
             } else if value.ends_with('Z') {
                 ("DATETIMEOFFSET", value)
@@ -854,22 +864,23 @@ fn translate_datetime_literal_with_mssql_cast(
     }
 }
 
+/// Rewrites a trailing UTC offset to `+HH:MM`, the form SQLite and T-SQL
+/// document. Returns `None` when the value has no numeric offset.
+fn with_colon_in_offset(value: &str) -> Option<String> {
+    // TODO: promote parsing timezone handling to the parser; we should be storing
+    // structured data rather than strings in the AST
+    let offset = Regex::new(r"([+-]\d{2}):?(\d{2})$").unwrap();
+    let groups = offset.captures(value)?;
+    let replacement = format!("{}:{}", &groups[1], &groups[2]);
+    Some(offset.replace(value, replacement.as_str()).to_string())
+}
+
 fn translate_datetime_literal_with_sqlite_function(
     data_type: sql_ast::DataType,
     value: String,
 ) -> sql_ast::Expr {
-    // TODO: promote parsing timezone handling to the parser; we should be storing
-    // structured data rather than strings in the AST
-    let timezone_indicator_regex = Regex::new(r"([+-]\d{2}):?(\d{2})$").unwrap();
-    let time_value = if let Some(groups) = timezone_indicator_regex.captures(value.as_str()) {
-        // formalize the timezone indicator to be [+-]HH:MM
-        // ref: https://www.sqlite.org/lang_datefunc.html
-        timezone_indicator_regex
-            .replace(&value, format!("{}:{}", &groups[1], &groups[2]).as_str())
-            .to_string()
-    } else {
-        value
-    };
+    // ref: https://www.sqlite.org/lang_datefunc.html
+    let time_value = with_colon_in_offset(&value).unwrap_or(value);
 
     let arg = FunctionArg::Unnamed(FunctionArgExpr::Expr(sql_ast::Expr::Value(
         Value::SingleQuotedString(time_value).into(),
@@ -1971,6 +1982,9 @@ mod test {
             d = x + 2weeks,
             e = x + 1days + 30minutes,
             f = @2020-01-01 - -3months,
+            g = @2020-01-01 + 1days + 1months,
+            h = @2020-01-01 + 2hours,
+            i = @2020-01-01T10:00:00 + 1days,
         }
         "#;
         assert_snapshot!(crate::tests::compile(query).unwrap(), @"
@@ -1980,7 +1994,10 @@ mod test {
           DATETIME(x, '+1 years') AS c,
           DATETIME(x, '+14 days') AS d,
           DATETIME(DATETIME(x, '+1 days'), '+30 minutes') AS e,
-          DATETIME(DATE('2020-01-01'), '+3 months') AS f
+          DATE(DATE('2020-01-01'), '+3 months') AS f,
+          DATE(DATE(DATE('2020-01-01'), '+1 days'), '+1 months') AS g,
+          DATETIME(DATE('2020-01-01'), '+2 hours') AS h,
+          DATETIME(DATETIME('2020-01-01T10:00:00'), '+1 days') AS i
         FROM
           t
         ");
