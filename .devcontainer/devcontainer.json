@@ -44,9 +44,14 @@
       "type": "volume"
     }
   ],
+  // The Python feature (since 1.8.2) leaves `$PIPX_HOME` writable only by the
+  // build-time `vscode` UID. On Linux the CLI then remaps `vscode` to the host
+  // UID, so `pipx install` can't write its logs or venvs until it is re-owned.
+  // That runs in `install-python-deps`, since postCreateCommand entries run in
+  // parallel.
   "postCreateCommand": {
     "set-ownership": "sudo chown vscode target /usr/local/cargo/registry/",
-    "install-python-deps": "pipx install uv && task install-maturin && uv tool install pre-commit",
+    "install-python-deps": "sudo chown -R vscode \"$PIPX_HOME\" && pipx install uv && task install-maturin && uv tool install pre-commit",
     "install-npm-dependencies": "task install-npm-dependencies"
   }
 }
