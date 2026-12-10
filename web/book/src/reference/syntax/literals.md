@@ -71,7 +71,8 @@ derive age_at_year_end = (@2022-12-31 - dob)
 
 Times are represented by `@{HH:mm:ss.SSS±Z}` with any parts not supplied
 defaulting to zero. This includes the timezone, which is represented by
-`+HH:mm`, `-HH:mm` or `Z`. This is consistent with the ISO8601 time format.
+`+HH:mm`, `-HH:mm` or `Z` (`:` is optional, but the minutes are required). This
+is consistent with the ISO8601 time format.
 
 ```prql
 from orders
@@ -82,8 +83,9 @@ derive should_have_shipped_today = (order_time < @08:30)
 
 Timestamps are represented by `@{yyyy-mm-ddTHH:mm:ss.SSS±Z}` / `@{date}T{time}`,
 with any time parts not supplied being rounded to zero, including the timezone,
-which is represented by `+HH:mm`, `-HH:mm` or `Z` (`:` is optional). This is `@`
-followed by the ISO8601 datetime format, which uses `T` to separate date & time.
+which is represented by `+HH:mm`, `-HH:mm` or `Z` (`:` is optional, but the
+minutes are required). This is `@` followed by the ISO8601 datetime format,
+which uses `T` to separate date & time.
 
 ```prql
 from commits
@@ -121,16 +123,19 @@ Here's a larger list of date and time examples:
   `@16:54:00.000000`, `@16:00:00.000000` respectively
 - `@2022-12-31T16:54:32.123456` is a timestamp without timezone
 - `@2022-12-31T16:54:32.123456Z` is a timestamp in UTC
-- `@2022-12-31T16:54+02` and `@2022-12-31T16:54+02:00` are timestamps in UTC+2
-- `@16:54+02` is invalid — time is always local, so it cannot have a timezone
+- `@2022-12-31T16:54+02:00` and `@2022-12-31T16:54+0200` are timestamps in UTC+2
+- `@2022-12-31T16:54+02` is invalid — a timezone offset must include minutes
+- `@16:54+02:00` is a time in UTC+2
 - `@2022-12-31+02` is invalid — date is always local, so it cannot have a
   timezone
 
 <!-- prettier-ignore -->
 > [!NOTE]
-> Currently prqlc does not parse or validate any of the datetime strings
-> and will pass them to the database engine without adjustment. This might be
-> refined in the future to aid in compatibility across databases. We'll always
+> Currently prqlc checks the shape of a datetime literal but not its
+> values — `@2022-13-45` compiles — and passes it to the database engine
+> largely as written, apart from writing a timezone offset as `+HHMM` and a few
+> dialect-specific adjustments. This might be refined in the future to aid in
+> compatibility across databases. We'll always
 > support the canonical [ISO8601](https://en.wikipedia.org/wiki/ISO_8601) format
 > described above.
 

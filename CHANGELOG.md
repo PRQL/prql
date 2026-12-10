@@ -372,6 +372,10 @@
 
 **Documentation**:
 
+- The literals reference page lists `@2022-12-31T16:54+02:00` and
+  `@2022-12-31T16:54+0200`, not `@2022-12-31T16:54+02`, as timestamps in UTC+2,
+  since a timezone offset must include minutes, and lists `@16:54+02:00` as a
+  valid time with a timezone rather than as invalid. (@prql-bot, #6671)
 - The identifiers reference page describes the `.` lookup operator as retrieving
   a field from a tuple, rather than a tuple from a field. (@prql-bot, #6646)
 - The Prefect integration page runs the compiled query through
