@@ -29,6 +29,17 @@
 
 **Fixes**:
 
+- On `sql.mssql`, date, time and timestamp literals compile to
+  `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
+  and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
+  adding an interval compiles to `DATETIME(d, '+3 days')`. Both previously
+  emitted `INTERVAL` and typed literals these databases reject. (@prql-bot,
+  #6662)
+- Window functions after `group {}` keep an earlier `sort`, matching the final
+  `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
+  (@prql-bot, #6661)
+- Window functions after an `aggregate` no longer order by a column that the
+  aggregate removed, which produced invalid SQL. (@prql-bot, #6661)
 - An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
   columns to exclude must be referenced by name, rather than silently ignoring
   the parts that aren't column names. (@prql-bot, #6635)
@@ -157,6 +168,11 @@
 - `first` and `last` respect the window frame: an explicit `window rows:...` was
   previously dropped, and `last` inside `group (sort ...)` returned the current
   row's value rather than the group's last. (@prql-bot, #6435)
+- `date.trunc` on the `sql.mysql` target now raises a compile error rather than
+  emitting `DATE_TRUNC`, which MySQL doesn't have. (@prql-bot, #6434)
+- A `loop` directly inside another `loop`'s step is reported as an error instead
+  of compiling to two recursive CTEs that reference each other, which databases
+  reject. (@prql-bot, #6432)
 - A join is no longer compiled to `INTERSECT ALL` or `EXCEPT ALL` when its
   condition has terms beyond the column equalities, or pairs the columns in a
   different order. Joining `{a, b}` to `{x, y}` on
@@ -362,6 +378,10 @@
 - The book's parameters page states which characters a parameter name can
   contain, rather than calling it an arbitrary alphanumeric string. (@prql-bot,
   #6536)
+- The literals reference page lists `@2022-12-31T16:54+02:00` and
+  `@2022-12-31T16:54+0200`, not `@2022-12-31T16:54+02`, as timestamps in UTC+2,
+  since a timezone offset must include minutes, and lists `@16:54+02:00` as a
+  valid time with a timezone rather than as invalid. (@prql-bot, #6671)
 - The identifiers reference page describes the `.` lookup operator as retrieving
   a field from a tuple, rather than a tuple from a field. (@prql-bot, #6646)
 - The Prefect integration page runs the compiled query through
@@ -471,6 +491,10 @@
 
 **Integrations**:
 
+- The lezer grammar in `grammars/prql-lezer/` parses a parenthesized pipeline
+  into a call with arguments, such as `derive x = (distance | in 0..20)`, and no
+  longer treats `in` as an infix operator, which PRQL doesn't have. (@prql-bot,
+  #6509)
 - The KSyntaxHighlighting (Kate) grammar in `grammars/KSyntaxHighlighting/` ends
   a raw string at its closing quote, as the compiler does: it no longer treats
   `\'` or `\\` inside `r'...'` as escapes, or `r'''` as a triple-quoted raw
