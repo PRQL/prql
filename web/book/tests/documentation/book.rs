@@ -281,13 +281,21 @@ struct Example {
 /// Collect all the PRQL examples in the book, as [Example]s.
 /// Excludes any with a `no-eval` tag.
 fn collect_book_examples() -> Result<Vec<Example>> {
+    collect_examples(Path::new("./src/"))
+}
+
+/// Collect the PRQL examples in the markdown files under `root`.
+fn collect_examples(root: &Path) -> Result<Vec<Example>> {
     use pulldown_cmark::{Event, Parser};
     let glob = Glob::new("**/*.md")?.compile_matcher();
-    Ok(WalkDir::new(Path::new("./src/"))
+    let examples_by_file = WalkDir::new(root)
         .into_iter()
         .flatten()
         .filter(|x| glob.is_match(x.path()))
-        .flat_map(|dir_entry| {
+        // `map` + `collect` into a `Result`, rather than `flat_map`, so an error
+        // reading a file fails the test instead of silently dropping that
+        // file's examples.
+        .map(|dir_entry| -> Result<Vec<Example>> {
             let text = fs::read_to_string(dir_entry.path())?;
             // TODO: Still slightly duplicative logic here and in
             // [lib.rs/replace_examples], but not sure how to avoid it.
@@ -301,7 +309,7 @@ fn collect_book_examples() -> Result<Vec<Example>> {
             let mut latest_heading = "".to_string();
             let file_name = &dir_entry
                 .path()
-                .strip_prefix("./src/")?
+                .strip_prefix(root)?
                 .to_str()
                 .unwrap()
                 .trim_end_matches(".md");
@@ -330,7 +338,10 @@ fn collect_book_examples() -> Result<Vec<Example>> {
                         prql.push_str(line.to_string().as_str());
                     }
                     if prql.is_empty() {
-                        bail!("Expected text in PRQL code block");
+                        bail!(
+                            "Expected text in PRQL code block in {}",
+                            dir_entry.path().display()
+                        );
                     }
                     let heading = latest_heading.replace(' ', "-").to_ascii_lowercase();
                     // Only add the heading if it's different from the file name.
@@ -344,6 +355,9 @@ fn collect_book_examples() -> Result<Vec<Example>> {
             }
             Ok(prql_blocks)
         })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(examples_by_file
+        .into_iter()
         .flatten()
         // Add an index suffix to each path's examples (so we group by the path).
         .chunk_by(|e| e.name.clone())
@@ -355,4 +369,26 @@ fn collect_book_examples() -> Result<Vec<Example>> {
             })
         })
         .collect())
+}
+
+#[test]
+fn test_collect_examples_reports_empty_block() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("prql-book-examples-{}", std::process::id()));
+    fs::create_dir_all(&root)?;
+    fs::write(
+        root.join("page.md"),
+        "# Page\n\n```prql\nfrom a\n```\n\n```prql\n```\n",
+    )?;
+    let result = collect_examples(&root);
+    fs::remove_dir_all(&root)?;
+
+    let err = result
+        .err()
+        .expect("an empty PRQL block should be an error");
+    assert!(
+        err.to_string()
+            .starts_with("Expected text in PRQL code block in"),
+        "{err}"
+    );
+    Ok(())
 }
