@@ -20,6 +20,23 @@ function Tab(props) {
   );
 }
 
+// Arrow hands a decimal over as its unscaled integer (1.23 in a DECIMAL(3, 2)
+// column arrives as 123), so place the decimal point `scale` digits from the
+// right. Working on the digit string keeps precision beyond a JS number.
+function formatDecimal(unscaled, scale) {
+  if (!(scale > 0)) {
+    return unscaled;
+  }
+  const negative = unscaled.startsWith("-");
+  const digits = (negative ? unscaled.slice(1) : unscaled).padStart(
+    scale + 1,
+    "0",
+  );
+  return (
+    (negative ? "-" : "") + digits.slice(0, -scale) + "." + digits.slice(-scale)
+  );
+}
+
 class Output extends React.Component {
   state = {
     justCopied: false,
@@ -88,6 +105,10 @@ class Output extends React.Component {
           */
           // A NULL stays NULL rather than becoming the epoch.
           return (x) => (x == null ? x : new Date(x).toISOString());
+        }
+        if (typo.startsWith("Decimal")) {
+          const scale = f.type.scale;
+          return (x) => (x == null ? x : formatDecimal("" + x, scale));
         }
         return (x) => x;
       });
