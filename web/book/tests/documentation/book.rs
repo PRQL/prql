@@ -290,12 +290,12 @@ fn collect_examples(root: &Path) -> Result<Vec<Example>> {
     let glob = Glob::new("**/*.md")?.compile_matcher();
     let examples_by_file = WalkDir::new(root)
         .into_iter()
-        .flatten()
-        .filter(|x| glob.is_match(x.path()))
-        // `map` + `collect` into a `Result`, rather than `flat_map`, so an error
-        // reading a file fails the test instead of silently dropping that
-        // file's examples.
+        .filter(|x| x.as_ref().map_or(true, |x| glob.is_match(x.path())))
+        // `map` + `collect` into a `Result`, rather than `flat_map` or
+        // `flatten`, so an error walking the tree or reading a file fails the
+        // test instead of silently dropping that file's examples.
         .map(|dir_entry| -> Result<Vec<Example>> {
+            let dir_entry = dir_entry?;
             let text = fs::read_to_string(dir_entry.path())?;
             // TODO: Still slightly duplicative logic here and in
             // [lib.rs/replace_examples], but not sure how to avoid it.

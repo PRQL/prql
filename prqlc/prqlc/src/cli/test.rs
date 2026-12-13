@@ -380,11 +380,16 @@ fn format() {
     // Copy files from project_path() to temp_dir
     copy_dir(&project_path(), temp_dir.path());
 
-    // Run fmt command on the temp directory
-    let _result = prqlc_command()
+    // Run fmt command on the temp directory. A failing `fmt` leaves the files
+    // untouched, so the comparison below would pass without checking anything.
+    let status = prqlc_command()
         .args(["fmt", temp_dir.path().to_str().unwrap()])
         .status()
         .unwrap();
+    assert!(
+        status.success(),
+        "`prqlc fmt` on a directory failed: {status}"
+    );
 
     // Check if files in temp_dir match the original files
     compare_directories(&project_path(), temp_dir.path());
@@ -404,7 +409,8 @@ fn copy_dir(src: &Path, dst: &Path) {
 }
 
 fn compare_directories(dir1: &Path, dir2: &Path) {
-    for entry in WalkDir::new(dir1).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(dir1) {
+        let entry = entry.unwrap();
         let path1 = entry.path();
         if path1.is_file() {
             let relative_path = path1.strip_prefix(dir1).unwrap();
