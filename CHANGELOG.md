@@ -29,6 +29,8 @@
 
 **Fixes**:
 
+- Selecting from a relation that joins two tables no longer repeats its wildcard
+  as `SELECT *, *`. (@jayspyroyale, #6680)
 - On `sql.mssql`, date, time and timestamp literals compile to
   `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
   and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
