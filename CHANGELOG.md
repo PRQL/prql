@@ -29,6 +29,8 @@
 
 **Fixes**:
 
+- Columns excluded with `select !{...}` stay excluded after a later `select` or
+  `group`, rather than coming back in the star. (@jayspyroyale, #6678)
 - On `sql.mssql`, date, time and timestamp literals compile to
   `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
   and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
