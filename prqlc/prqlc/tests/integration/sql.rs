@@ -5307,6 +5307,59 @@ fn test_exclude_columns_07() {
 }
 
 #[test]
+fn test_exclude_columns_kept_by_group() {
+    // https://github.com/PRQL/prql/issues/4041
+    assert_snapshot!(compile(r#"
+    prql target:sql.bigquery
+    from foo
+    select !{a, b}
+    group {c} (
+      sort {-d}
+      take 1
+    )
+    "#).unwrap(),
+        @"
+    WITH
+    table_0 AS (
+      SELECT
+        * EXCEPT (a, b),
+        ROW_NUMBER() OVER (
+          PARTITION BY
+            c
+          ORDER BY
+            d DESC
+        ) AS _expr_0
+      FROM
+        foo
+    )
+    SELECT
+      * EXCEPT (_expr_0)
+    FROM
+      table_0
+    WHERE
+      _expr_0 <= 1
+    "
+    );
+}
+
+#[test]
+fn test_exclude_columns_kept_by_select() {
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a, b}
+    select !{c}
+    "#).unwrap(),
+        @"
+    SELECT
+      * EXCLUDE (a, b, c)
+    FROM
+      foo
+    "
+    );
+}
+
+#[test]
 fn test_custom_transforms() {
     assert_snapshot!(compile(r#"
     let my_transform = (
