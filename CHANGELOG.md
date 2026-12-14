@@ -31,6 +31,8 @@
 
 - Columns excluded with `select !{...}` stay excluded after a later `select` or
   `group`, rather than coming back in the star. (@jayspyroyale, #6678)
+- A column excluded with `select !{...}` stays excluded when a later `derive`
+  reuses its name, rather than appearing twice. (@prql-bot, #6690)
 - Selecting from a relation that joins two tables no longer repeats its wildcard
   as `SELECT *, *`. (@jayspyroyale, #6680)
 - A `case` inside an aggregate that is part of a larger expression, such as
