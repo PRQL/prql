@@ -528,26 +528,27 @@ fn number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
     integer
         .then(optional_component(frac, |f| f))
         .then(optional_component(exp, |e| e))
-        // A whole number that doesn't fit in an i64, or a float that
-        // overflows to infinity, is an error rather than a silently different
-        // number.
+        // A number that only fits as a float that overflows to infinity is an
+        // error rather than a value that compiles to invalid SQL.
         .validate(|((int_part, frac_part), exp_part), extra, emitter| {
             // Construct the number string and remove underscores
-            let is_float = !frac_part.is_empty() || !exp_part.is_empty();
             let num_str = format!("{}{}{}", int_part, frac_part, exp_part)
                 .chars()
                 .filter(|&c| c != '_')
                 .collect::<String>();
 
-            let literal = if is_float {
-                num_str
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|f| f.is_finite())
-                    .map(Literal::Float)
-            } else {
-                num_str.parse::<i64>().ok().map(Literal::Integer)
-            };
+            // Try to parse as integer first, then as a finite float
+            let literal = num_str
+                .parse::<i64>()
+                .map(Literal::Integer)
+                .ok()
+                .or_else(|| {
+                    num_str
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|f| f.is_finite())
+                        .map(Literal::Float)
+                });
             literal.unwrap_or_else(|| {
                 emitter.emit(Simple::new(None, extra.span()));
                 Literal::Integer(0)

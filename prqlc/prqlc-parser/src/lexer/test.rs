@@ -79,8 +79,8 @@ fn numbers() {
 
 #[test]
 fn decimal_numbers_out_of_range() {
-    // A whole number or interval too large for an i64, or a float that
-    // overflows to infinity, is an error rather than a different number.
+    // An interval too large for an i64, or a float that overflows to
+    // infinity, is an error rather than a different value.
     let found = |input: &str| {
         lex_source(input)
             .unwrap_err()
@@ -88,11 +88,6 @@ fn decimal_numbers_out_of_range() {
             .map(|e| format!("{:?} at {:?}", e.reason, e.span))
             .collect::<Vec<_>>()
     };
-    assert_debug_snapshot!(found("9223372036854775808"), @r#"
-    [
-        "Unexpected { found: \"'9223372036854775808'\" } at Some(0:0-19)",
-    ]
-    "#);
     assert_debug_snapshot!(found("99999999999999999999days"), @r#"
     [
         "Unexpected { found: \"'99999999999999999999days'\" } at Some(0:0-24)",
@@ -109,6 +104,8 @@ fn decimal_numbers_out_of_range() {
     assert_eq!(lexes("9223372036854775807"), Literal::Integer(i64::MAX));
     assert_eq!(lexes("1e308"), Literal::Float(1e308));
     assert_eq!(lexes("99999999999999999999.0"), Literal::Float(1e20));
+    // A whole number too large for an i64 falls back to a float
+    assert_eq!(lexes("99999999999999999999"), Literal::Float(1e20));
     assert_eq!(
         lexes("9223372036854775807days"),
         Literal::ValueAndUnit(ValueAndUnit {
