@@ -29,6 +29,8 @@
 
 **Fixes**:
 
+- Relation literals select `FROM DUAL` on the `sql.oracle` target, since Oracle
+  requires a `FROM` clause before 23ai. (@calin2k, #6450)
 - On the `sql.oracle` target, `math.pi`, `math.log10`, `math.log`,
   `math.degrees`, `math.radians`, `math.pow`, `%`, `text.length`,
   `text.extract`, `text.starts_with`, `text.ends_with`, `~=` and `concat_array`
