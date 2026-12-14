@@ -29,6 +29,8 @@
 
 **Fixes**:
 
+- `prqlc watch` no longer wraps a Jinja interpolation in identifier quotes on
+  Snowflake and Oracle. (@prql-bot, #6689)
 - A `case` inside an aggregate that is part of a larger expression, such as
   `(sum (case [...])) * 100`, stays in the grouped `SELECT` rather than moving
   into a CTE without a `GROUP BY`, which produced invalid SQL. (@jayspyroyale,
