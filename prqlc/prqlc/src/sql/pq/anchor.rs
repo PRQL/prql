@@ -529,6 +529,9 @@ pub(super) fn get_requirements(
                     // plain expressions can be included in anything less complex than Aggregation
                     Complexity::Plain => Complexity::Aggregation,
 
+                    // CASE can be used within an aggregate's argument
+                    Complexity::Aggregation => Complexity::NonGroup,
+
                     // anything more complex can only use included in other plain expressions.
                     // in other words: complex expressions (aggregation, window functions) cannot
                     // be defined within other expressions.

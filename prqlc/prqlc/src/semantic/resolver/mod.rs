@@ -24,6 +24,11 @@ pub struct Resolver<'a> {
     /// folded as an expression.
     in_func_call_name: bool,
 
+    /// Set while resolving the name of a pipeline step's call (`select x` in
+    /// `from t | select x`). The next `fold_expr` takes it, so it applies to
+    /// that call alone and not to its arguments.
+    in_pipeline_step: bool,
+
     /// Aliases declared by the tuples currently being resolved, innermost last.
     ///
     /// Tuple fields are resolved one at a time and each alias is inserted into
@@ -46,6 +51,7 @@ impl Resolver<'_> {
             current_module_path: Vec::new(),
             default_namespace: None,
             in_func_call_name: false,
+            in_pipeline_step: false,
             in_flight_tuple_aliases: Vec::new(),
             id: IdGenerator::new(),
         }
@@ -54,7 +60,8 @@ impl Resolver<'_> {
 
 #[cfg(test)]
 pub(super) mod test {
-    use insta::assert_yaml_snapshot;
+    use insta::{assert_snapshot, assert_yaml_snapshot};
+    use itertools::Itertools;
 
     use crate::ir::pl::{Expr, Lineage, PlFold};
     use crate::{Errors, Result};
@@ -606,5 +613,61 @@ pub(super) mod test {
             "Should contain contractors table, got {:?}",
             tables
         );
+    }
+
+    #[test]
+    fn test_infer_column_through_joined_cte() {
+        // #6557: only the second table of the join has a wildcard, so `zz`
+        // must be inferred through the CTE to `y`, not charged to `x`.
+        let query = r#"
+        module default_db {
+            let x <[{a = int}]>
+            let y <[{a = int, ..}]>
+        }
+        let t = (from x | join y (==a))
+        from t | select {zz}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        t AS (
+          SELECT
+            x.a,
+            y.*
+          FROM
+            x
+            INNER JOIN y ON x.a = y.a
+        )
+        SELECT
+          zz
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_nested_cte_lineage_traces_to_source_tables() {
+        use crate::internal::pl_to_lineage;
+
+        let query = r#"
+        let t = (
+            from employees
+            join departments (==dept_id)
+            select {employees.salary, departments.name}
+        )
+        let u = (from t | filter salary > 0)
+        from u
+        select {name}
+        "#;
+
+        let pl = crate::prql_to_pl(query).unwrap();
+        let fc = pl_to_lineage(pl).unwrap();
+        let final_lineage = &fc.frames.last().unwrap().1;
+
+        let inputs = final_lineage
+            .inputs
+            .iter()
+            .map(|inp| format!("{} -> {}", inp.name, inp.table))
+            .join(", ");
+        assert_snapshot!(inputs, @"u -> default_db.employees, u -> default_db.departments");
     }
 }
