@@ -4818,6 +4818,33 @@ fn test_table_variable_in_scalar_context() {
         );
     }
 
+    // Once joined, the table is an input of the relation, and its bare name
+    // is still written by name: Postgres reads it as a whole-row value.
+    assert_snapshot!(compile(
+        r#"
+    let t = (from users | select id)
+
+    from modlog
+    join t (==id)
+    select {modlog.actor_id, t}
+    "#,
+    )
+    .unwrap(), @"
+    WITH
+    t AS (
+      SELECT
+        id
+      FROM
+        users
+    )
+    SELECT
+      modlog.actor_id,
+      t
+    FROM
+      modlog
+      INNER JOIN t ON modlog.id = t.id
+    ");
+
     // Interpolated into an s-string, a table variable still compiles, written
     // by name. (Its CTE is dropped, which is #1762.)
     compile(

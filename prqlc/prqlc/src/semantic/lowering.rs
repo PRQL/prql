@@ -511,6 +511,19 @@ impl Lowerer {
         }
     }
 
+    /// Whether `name` is a table that the current pipeline reads from or
+    /// joins. In SQL such a name refers to the whole row (Postgres reads it as
+    /// a composite value), so it is written by name rather than rejected.
+    fn is_pipeline_input(&self, name: &str) -> bool {
+        self.pipeline.iter().any(|t| match t {
+            Transform::From(table_ref)
+            | Transform::Join {
+                with: table_ref, ..
+            } => table_ref.name.as_deref() == Some(name),
+            _ => false,
+        })
+    }
+
     fn lower_relation(&mut self, expr: pl::Expr) -> Result<rq::Relation> {
         let span = expr.span;
         let lineage = expr.lineage.clone();
@@ -902,7 +915,9 @@ impl Lowerer {
                     let cid = self.lookup_cid(id, Some(&ident.name)).with_span(span)?;
 
                     rq::ExprKind::ColumnRef(cid)
-                } else if expr.ty.as_ref().is_some_and(|x| x.is_relation()) {
+                } else if expr.ty.as_ref().is_some_and(|x| x.is_relation())
+                    && !self.is_pipeline_input(&ident.name)
+                {
                     return Err(table_variable_as_scalar(span));
                 } else {
                     // fallback: unresolved ident
