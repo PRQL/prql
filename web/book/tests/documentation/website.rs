@@ -13,7 +13,8 @@ fn sql_normalize(sql: &str) -> String {
 
 #[test]
 fn test_website_examples() {
-    for example in read_dir("../website/data/examples").unwrap().flatten() {
+    for example in read_dir("../website/data/examples").unwrap() {
+        let example = example.unwrap();
         let file = std::fs::File::open(example.path()).unwrap();
         let example_value: Value = serde_yaml::from_reader(&file).unwrap();
         let prql = example_value.get("prql").unwrap().as_str().unwrap();

@@ -77,13 +77,17 @@ impl PlFold for Flattener {
                     }
                     TransformKind::Group { by, pipeline } => {
                         let sort_undone = self.sort_undone;
-                        // Only mark sort as undone if there's an actual partition.
-                        // Empty group {} should preserve sort (fixes #5100).
-                        if !matches!(by.kind, ExprKind::Tuple(ref fields) if fields.is_empty()) {
+                        // Only reset the order if there's an actual partition. An
+                        // empty group {} keeps the order (#5100), both for the final
+                        // query and for window functions inside and after it.
+                        let keeps_order =
+                            matches!(by.kind, ExprKind::Tuple(ref fields) if fields.is_empty());
+                        if !keeps_order {
                             self.sort_undone = true;
                         }
 
                         let input = self.fold_expr(*t.input)?;
+                        let input_id = input.id;
 
                         let pipeline = pipeline.kind.into_func().unwrap();
 
@@ -92,30 +96,43 @@ impl PlFold for Flattener {
 
                         self.replace_map.insert(param_id, input);
                         self.partition = Some(by);
-                        self.sort.clear();
+                        if !keeps_order {
+                            self.sort.clear();
+                        }
 
                         let pipeline = self.fold_expr(*pipeline.body)?;
 
                         self.replace_map.remove(&param_id);
-                        self.partition = None;
-                        self.sort.clear();
+                        let by = self.partition.take();
+                        if !keeps_order {
+                            self.sort.clear();
+                        }
                         self.sort_undone = sort_undone;
 
-                        // If the pipeline simplified to a non-TransformCall (e.g., sort was
-                        // dropped), use the pipeline's lineage since the original GROUP lineage
-                        // may reference expressions that no longer exist in the tree.
-                        // Otherwise, preserve the GROUP's lineage which includes the `by` columns.
-                        let lineage = if matches!(pipeline.kind, ExprKind::TransformCall(_)) {
-                            expr.lineage
-                        } else {
-                            pipeline.lineage
-                        };
+                        if pipeline.id != input_id {
+                            return Ok(Expr {
+                                ty: expr.ty,
+                                lineage: expr.lineage,
+                                ..pipeline
+                            });
+                        }
 
-                        return Ok(Expr {
-                            ty: expr.ty,
-                            lineage,
-                            ..pipeline
+                        // No transform of the group's pipeline survived (e.g. a lone sort
+                        // was dropped), so the body folded back to the group's input and
+                        // nothing carries the partition. The `by` columns would then never
+                        // be lowered, yet the group's lineage — and every later transform —
+                        // references them. Keep them declared with an empty derive that
+                        // carries the partition.
+                        expr.kind = ExprKind::TransformCall(TransformCall {
+                            input: Box::new(pipeline),
+                            kind: Box::new(TransformKind::Derive {
+                                assigns: Box::new(Expr::new(ExprKind::Tuple(vec![]))),
+                            }),
+                            partition: by,
+                            frame: self.window.clone(),
+                            sort: vec![],
                         });
+                        return Ok(expr);
                     }
                     TransformKind::Window {
                         kind,
@@ -187,6 +204,12 @@ impl PlFold for Flattener {
                     self.sort.clone()
                 };
 
+                // An aggregate leaves one row per partition, so the earlier order
+                // doesn't carry past it; its sort columns may not even exist anymore.
+                if matches!(kind, TransformKind::Aggregate { .. }) {
+                    self.sort.clear();
+                }
+
                 ExprKind::TransformCall(TransformCall {
                     input: Box::new(input),
                     kind: Box::new(kind),
@@ -226,6 +249,114 @@ mod tests {
           ) AS c
         FROM
           t
+        ");
+    }
+
+    #[test]
+    fn test_empty_group_keeps_sort_for_windows() {
+        // `group {}` keeps the earlier order, so window functions inside and
+        // after it are ordered by `x`, matching the final `ORDER BY` (#6588).
+        let query = r#"
+        from t
+        sort x
+        group {} (derive {q = row_number this})
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          ROW_NUMBER() OVER (
+            ORDER BY
+              x) AS q,
+          ROW_NUMBER() OVER (
+            ORDER BY
+              x) AS r
+        FROM
+          t
+        ORDER BY
+          x
+        ");
+
+        // A sort inside `group {}` carries on after it.
+        let query = r#"
+        from t
+        group {} (sort y)
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          ROW_NUMBER() OVER (
+            ORDER BY
+              y) AS r
+        FROM
+          t
+        ORDER BY
+          y
+        ");
+
+        // A non-empty partition still resets the order.
+        let query = r#"
+        from t
+        sort x
+        group {a} (derive {q = row_number this})
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          ROW_NUMBER() OVER (
+            PARTITION BY
+              a) AS q,
+          ROW_NUMBER() OVER () AS r
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_aggregate_drops_sort_for_windows() {
+        // The aggregate removes `x`, so later window functions can't order by it.
+        let query = r#"
+        from t
+        sort x
+        group {} (aggregate {c = count this})
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            COUNT(*) AS c
+          FROM
+            t
+        )
+        SELECT
+          c,
+          ROW_NUMBER() OVER () AS r
+        FROM
+          table_0
+        ");
+
+        let query = r#"
+        from t
+        sort x
+        aggregate {c = count this}
+        derive {r = row_number this}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            COUNT(*) AS c
+          FROM
+            t
+        )
+        SELECT
+          c,
+          ROW_NUMBER() OVER () AS r
+        FROM
+          table_0
         ");
     }
 }

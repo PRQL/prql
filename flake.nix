@@ -34,7 +34,7 @@
           (fenix_pkgs.combine [
             (fenix_pkgs.fromToolchainFile {
               file = ./rust-toolchain.toml;
-              sha256 = "sha256-s1RPtyvDGJaX/BisLT+ifVfuhDT1nZkZ1NcK8sbwELM=";
+              sha256 = "sha256-+xUr6Al1wZSqX8aEsq7DpuFOK4Ve/i+qTl+K5uWQ9GM=";
             })
             (fenix_pkgs.stable.withComponents [
               "cargo"
@@ -73,7 +73,6 @@
         web = with pkgs; [
           # book
           mdbook
-          mdbook-admonish
           mdbook-footnote.defaultPackage.${system}
 
           # website
