@@ -12,7 +12,7 @@ use super::{postprocess, preprocess};
 use crate::debug;
 use crate::ir::rq::{self, RqFold};
 use crate::utils::BreakUp;
-use crate::{Result, Target};
+use crate::{Error, Result, Target};
 
 pub(in super::super) fn compile_query(
     query: rq::RelationalQuery,
@@ -275,6 +275,15 @@ fn compile_loop(
     let step = loop_.into_super_and(|t| t.into_loop()).unwrap();
     let step = preprocess::preprocess(step, ctx)?;
 
+    // A loop directly in the step would recurse over this loop's own CTE,
+    // producing two recursive CTEs that reference each other.
+    if step
+        .iter()
+        .any(|t| matches!(t, pq::SqlTransform::Super(rq::Transform::Loop(_))))
+    {
+        return Err(Error::new_simple("nested `loop` is not supported"));
+    }
+
     // determine columns of the initial table
     let recursive_columns = ctx.anchor.determine_select_columns(&initial);
 
@@ -312,6 +321,14 @@ fn compile_loop(
     let from = ctx.anchor.relation_instances.get(from).unwrap();
     let from = &from.table_ref;
 
+    // the names the following pipeline refers to the loop's columns by
+    let columns = (from.columns.iter())
+        .map(|(col, _)| match col {
+            rq::RelationColumn::Single(name) => name.clone(),
+            rq::RelationColumn::Wildcard => None,
+        })
+        .collect();
+
     // this will be table decl that references the whole loop expression
     let loop_decl = ctx.anchor.table_decls.get_mut(&from.source).unwrap();
 
@@ -321,7 +338,11 @@ fn compile_loop(
     // push the whole thing into WITH of the main query
     ctx.ctes.push(pq::Cte {
         tid: from.source,
-        kind: pq::CteKind::Loop { initial, step },
+        kind: pq::CteKind::Loop {
+            initial,
+            step,
+            columns,
+        },
     });
 
     Ok(following)

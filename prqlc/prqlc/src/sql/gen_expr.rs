@@ -180,6 +180,7 @@ fn process_array_in(
                 | rq::ExprKind::Literal(_)
                 | rq::ExprKind::SString(_)
                 | rq::ExprKind::Param(_)
+                | rq::ExprKind::Case(_)
                 | rq::ExprKind::Operator { name: _, args: _ },
             ..
         }, rq::Expr {
@@ -192,13 +193,16 @@ fn process_array_in(
                 // We can instead optimize this to a condition that is always false
                 Ok(sql_ast::Expr::Value(Value::Boolean(false).into()))
             } else {
-                Ok(sql_ast::Expr::InList {
+                Ok(sql_ast::Expr::In {
                     expr: Box::new(translate_predicate_operand(col_expr.clone(), ctx)?.into_ast()),
-                    list: in_values
-                        .iter()
-                        .map(|a| Ok(translate_expr(a.clone(), ctx)?.into_ast()))
-                        .collect::<Result<Vec<sql_ast::Expr>>>()?,
+                    target: sql_ast::InTarget::List(
+                        in_values
+                            .iter()
+                            .map(|a| Ok(translate_expr(a.clone(), ctx)?.into_ast()))
+                            .collect::<Result<Vec<sql_ast::Expr>>>()?,
+                    ),
                     negated: false,
+                    global: false,
                 })
             }
         }
@@ -397,6 +401,21 @@ fn translate_binary_operator(
 ) -> Result<sql_ast::Expr> {
     let strength = op.binding_strength();
 
+    // Comparison operands go through the stricter predicate rule: SQLite ranks
+    // `IN`, `LIKE` and `BETWEEN` alongside `=` and below `< > <= >=`, where
+    // PostgreSQL ranks them above both, and PostgreSQL doesn't chain
+    // comparisons at all. Parenthesizing every such operand reads the same
+    // under either ranking, e.g. `a = (b IN (1, 2))` or `a = (b = c)`.
+    if is_comparison(&op) {
+        let left = Box::new(translate_predicate_operand(left.clone(), ctx)?.into_ast());
+        let right = Box::new(translate_predicate_operand(right.clone(), ctx)?.into_ast());
+        return Ok(sql_ast::Expr::BinaryOp { left, op, right });
+    }
+
+    if let Some(expr) = translate_interval_arithmetic(left, right, &op, ctx)? {
+        return Ok(expr);
+    }
+
     let left = translate_operand(left.clone(), true, strength, op.associativity(), ctx)?;
     let right = translate_operand(right.clone(), false, strength, op.associativity(), ctx)?;
 
@@ -415,6 +434,142 @@ fn translate_binary_operator(
     let right = Box::new(right.into_ast());
 
     Ok(sql_ast::Expr::BinaryOp { left, op, right })
+}
+
+/// Adds an interval to, or subtracts it from, a date on dialects without an
+/// `INTERVAL` type: `DATEADD(day, 3, d)` on MSSQL and `DATETIME(d, '+3 days')`
+/// on SQLite. Both take the date as an argument, so they're built here rather
+/// than from the interval literal alone.
+///
+/// Returns `None` when the dialect has `INTERVAL` or neither operand is an
+/// interval literal.
+fn translate_interval_arithmetic(
+    left: &rq::Expr,
+    right: &rq::Expr,
+    op: &BinaryOperator,
+    ctx: &mut Context,
+) -> Result<Option<sql_ast::Expr>> {
+    use crate::sql::dialect::{MsSqlDialect, SQLiteDialect};
+
+    let is_mssql = ctx.dialect.is::<MsSqlDialect>();
+    if !is_mssql && !ctx.dialect.is::<SQLiteDialect>() {
+        return Ok(None);
+    }
+
+    // An interval literal, or a negated one (`-3days`), with its sign
+    let as_interval = |expr: &rq::Expr| match &expr.kind {
+        rq::ExprKind::Literal(Literal::ValueAndUnit(vau)) => Some((vau.clone(), false, expr.span)),
+        rq::ExprKind::Operator { name, args } if name == "std.neg" => match args.as_slice() {
+            [rq::Expr {
+                kind: rq::ExprKind::Literal(Literal::ValueAndUnit(vau)),
+                ..
+            }] => Some((vau.clone(), true, expr.span)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (date, (vau, negated, span), subtract) = match (op, as_interval(left), as_interval(right)) {
+        (BinaryOperator::Plus, _, Some(interval)) => (left, interval, false),
+        (BinaryOperator::Minus, _, Some(interval)) => (left, interval, true),
+        (BinaryOperator::Plus, Some(interval), None) => (right, interval, false),
+        _ => return Ok(None),
+    };
+
+    let too_large = || {
+        Error::new_simple(format!("Interval `{}{}` is too large", vau.n, vau.unit)).with_span(span)
+    };
+    let n = if negated != subtract {
+        vau.n.checked_neg().ok_or_else(too_large)?
+    } else {
+        vau.n
+    };
+
+    let (name, args) = if is_mssql {
+        // https://learn.microsoft.com/en-us/sql/t-sql/functions/dateadd-transact-sql
+        // DATEADD's dateparts are PRQL's units in the singular: `days` → `day`
+        let datepart = match vau.unit.as_str() {
+            unit @ ("years" | "months" | "weeks" | "days" | "hours" | "minutes" | "seconds"
+            | "milliseconds" | "microseconds") => unit.trim_end_matches('s'),
+            unit => {
+                return Err(Error::new_simple(format!(
+                    "Unsupported interval unit: {unit}"
+                )))
+            }
+        };
+        let date = translate_expr(date.clone(), ctx)?.into_ast();
+        (
+            "DATEADD",
+            vec![
+                sql_ast::Expr::Identifier(sql_ast::Ident::new(datepart)),
+                sql_ast::Expr::Value(Value::Number(n.to_string(), false).into()),
+                date,
+            ],
+        )
+    } else {
+        // https://www.sqlite.org/lang_datefunc.html#modifiers
+        let (n, unit) = match vau.unit.as_str() {
+            "weeks" => (n.checked_mul(7).ok_or_else(too_large)?, "days"),
+            unit @ ("years" | "months" | "days" | "hours" | "minutes" | "seconds") => (n, unit),
+            "milliseconds" | "microseconds" => {
+                return Err(Error::new_simple(format!(
+                    "`{}` intervals are not supported on sql.sqlite, whose `DATETIME` keeps whole seconds",
+                    vau.unit
+                ))
+                .with_span(span))
+            }
+            unit => {
+                return Err(Error::new_simple(format!(
+                    "Unsupported interval unit: {unit}"
+                )))
+            }
+        };
+        let date = translate_expr(date.clone(), ctx)?.into_ast();
+        // SQLite compares dates as text, so `DATETIME`'s `2020-01-02 00:00:00`
+        // doesn't equal a date column's `2020-01-02`. When the operand is
+        // known to be a date (a date literal, or a nested `DATE(…)` from
+        // here) and the unit keeps it one, stay with `DATE`.
+        let is_date = matches!(
+            &date,
+            sql_ast::Expr::Function(Function { name, .. }) if name.to_string() == "DATE"
+        );
+        let keeps_date = matches!(unit, "years" | "months" | "days");
+        (
+            if is_date && keeps_date {
+                "DATE"
+            } else {
+                "DATETIME"
+            },
+            vec![
+                date,
+                sql_ast::Expr::Value(Value::SingleQuotedString(format!("{n:+} {unit}")).into()),
+            ],
+        )
+    };
+
+    Ok(Some(sql_ast::Expr::Function(Function {
+        name: ObjectName(vec![sqlparser::ast::ObjectNamePart::Identifier(
+            sql_ast::Ident::new(name),
+        )]),
+        args: sql_ast::FunctionArguments::List(FunctionArgumentList {
+            args: args
+                .into_iter()
+                .map(|arg| FunctionArg::Unnamed(FunctionArgExpr::Expr(arg)))
+                .collect(),
+            clauses: vec![],
+            duplicate_treatment: None,
+        }),
+        over: None,
+        filter: None,
+        null_treatment: None,
+        within_group: vec![],
+        parameters: sql_ast::FunctionArguments::None,
+        uses_odbc_syntax: false,
+    })))
+}
+
+fn is_comparison(op: &BinaryOperator) -> bool {
+    use BinaryOperator::*;
+    matches!(op, Gt | Lt | GtEq | LtEq | Eq | NotEq)
 }
 
 /// Translates a single operand of a hand-built `||` chain, parenthesizing it
@@ -445,7 +600,10 @@ fn translate_concat_operand(
         )
     );
 
-    if !is_concat_chain && needs_parentheses(&expr, is_left, strength, Associativity::Both) {
+    // The chain is built left-nested, so an operand of equal strength needs
+    // parentheses on the right: on Oracle, where `||` ranks with `+`/`-`,
+    // `a || b - c` is `(a || b) - c`.
+    if !is_concat_chain && needs_parentheses(&expr, is_left, strength, Associativity::Left) {
         Ok(expr.wrap_in_parenthesis().into_ast())
     } else {
         Ok(expr.into_ast())
@@ -531,16 +689,29 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
         Literal::Float(f) => sql_ast::Expr::Value(Value::Number(format!("{f:?}"), false).into()),
         Literal::Integer(i) => sql_ast::Expr::Value(Value::Number(format!("{i}"), false).into()),
         Literal::Date(value) => translate_datetime_literal(sql_ast::DataType::Date, value, ctx),
-        Literal::Time(value) => translate_datetime_literal(
-            sql_ast::DataType::Time(None, sql_ast::TimezoneInfo::None),
-            value,
-            ctx,
-        ),
-        Literal::Timestamp(value) => translate_datetime_literal(
-            sql_ast::DataType::Timestamp(None, sql_ast::TimezoneInfo::None),
-            value,
-            ctx,
-        ),
+        Literal::Time(value) => {
+            let tz = timezone_info(&value, ctx);
+            translate_datetime_literal(sql_ast::DataType::Time(None, tz), value, ctx)
+        }
+        Literal::Timestamp(value) => {
+            let tz = timezone_info(&value, ctx);
+            translate_datetime_literal(sql_ast::DataType::Timestamp(None, tz), value, ctx)
+        }
+        Literal::ValueAndUnit(vau)
+            if ctx.dialect.is::<crate::sql::dialect::MsSqlDialect>()
+                || ctx.dialect.is::<crate::sql::dialect::SQLiteDialect>() =>
+        {
+            let target = if ctx.dialect.is::<crate::sql::dialect::MsSqlDialect>() {
+                "sql.mssql"
+            } else {
+                "sql.sqlite"
+            };
+            return Err(Error::new_simple(format!(
+                "`{}{}` can't be compiled on its own for {target}, which has no interval type",
+                vau.n, vau.unit
+            ))
+            .push_hint("an interval can be added to or subtracted from a date or timestamp"));
+        }
         Literal::ValueAndUnit(vau) => {
             let sql_parser_datetime = match vau.unit.as_str() {
                 "years" => DateTimeField::Year,
@@ -559,12 +730,22 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
                     )))
                 }
             };
+            // MySQL's interval units stop at `MICROSECOND`; it has no `MILLISECOND`.
+            let (n, sql_parser_datetime) = if sql_parser_datetime == DateTimeField::Millisecond
+                && ctx.dialect.is::<crate::sql::dialect::MySqlDialect>()
+            {
+                let n = vau.n.checked_mul(1000).ok_or_else(|| {
+                    Error::new_simple(format!("Interval `{}milliseconds` is too large", vau.n))
+                })?;
+                (n, DateTimeField::Microsecond)
+            } else {
+                (vau.n, sql_parser_datetime)
+            };
             match ctx.dialect.interval_quoting_style(&sql_parser_datetime) {
                 IntervalQuotingStyle::ValueAndUnitQuoted => {
                     //postgres requires quotes around number and unit together eg '3 WEEK'
                     let value = Box::new(sql_ast::Expr::Value(
-                        Value::SingleQuotedString(format!("{} {}", vau.n, sql_parser_datetime))
-                            .into(),
+                        Value::SingleQuotedString(format!("{} {}", n, sql_parser_datetime)).into(),
                     ));
                     sql_ast::Expr::Interval(sqlparser::ast::Interval {
                         value,
@@ -575,7 +756,7 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
                     })
                 }
                 IntervalQuotingStyle::NoQuotes => {
-                    let value = Box::new(translate_literal(Literal::Integer(vau.n), ctx)?);
+                    let value = Box::new(translate_literal(Literal::Integer(n), ctx)?);
                     sql_ast::Expr::Interval(sqlparser::ast::Interval {
                         value,
                         leading_field: Some(sql_parser_datetime),
@@ -589,7 +770,7 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
                 IntervalQuotingStyle::ValueQuoted => {
                     // Adding single quotes around the number
                     let value = Box::new(sql_ast::Expr::Value(
-                        Value::SingleQuotedString(vau.n.to_string()).into(),
+                        Value::SingleQuotedString(n.to_string()).into(),
                     ));
                     sql_ast::Expr::Interval(sqlparser::ast::Interval {
                         value,
@@ -604,6 +785,20 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
     })
 }
 
+/// The time zone of a `TIME` or `TIMESTAMP` literal's type.
+///
+/// Postgres reads `TIME '…'` and `TIMESTAMP '…'` as types without a time zone
+/// and discards an offset, so a value ending in one (`Z`, `+05:00`, `-0800`)
+/// is a `TIMETZ` or `TIMESTAMPTZ` there.
+fn timezone_info(value: &str, ctx: &Context) -> sql_ast::TimezoneInfo {
+    let offset = Regex::new(r"(Z|[+-]\d{2}:?\d{2})$").unwrap();
+    if ctx.dialect.is::<crate::sql::dialect::PostgresDialect>() && offset.is_match(value) {
+        sql_ast::TimezoneInfo::Tz
+    } else {
+        sql_ast::TimezoneInfo::None
+    }
+}
+
 fn translate_datetime_literal(
     data_type: sql_ast::DataType,
     value: String,
@@ -611,6 +806,8 @@ fn translate_datetime_literal(
 ) -> sql_ast::Expr {
     if ctx.dialect.is::<crate::sql::dialect::SQLiteDialect>() {
         translate_datetime_literal_with_sqlite_function(data_type, value)
+    } else if ctx.dialect.is::<crate::sql::dialect::MsSqlDialect>() {
+        translate_datetime_literal_with_mssql_cast(data_type, value)
     } else {
         translate_datetime_literal_with_typed_string(data_type, value)
     }
@@ -627,22 +824,60 @@ fn translate_datetime_literal_with_typed_string(
     })
 }
 
+/// T-SQL has no typed-string literals (`TIMESTAMP` is a synonym for
+/// `rowversion` there), so the string is cast: `CAST('2020-01-01' AS DATE)`.
+/// A timestamp with an offset or `Z` is a `DATETIMEOFFSET`, whose offset
+/// needs a colon (`+05:00`).
+fn translate_datetime_literal_with_mssql_cast(
+    data_type: sql_ast::DataType,
+    value: String,
+) -> sql_ast::Expr {
+    let (type_name, value) = match data_type {
+        sql_ast::DataType::Date => ("DATE", value),
+        sql_ast::DataType::Time(..) => ("TIME", value),
+        sql_ast::DataType::Timestamp(..) => {
+            if let Some(value) = with_colon_in_offset(&value) {
+                ("DATETIMEOFFSET", value)
+            } else if value.ends_with('Z') {
+                ("DATETIMEOFFSET", value)
+            } else {
+                ("DATETIME2", value)
+            }
+        }
+        _ => unreachable!(),
+    };
+    sql_ast::Expr::Cast {
+        kind: sql_ast::CastKind::Cast,
+        expr: Box::new(sql_ast::Expr::Value(
+            Value::SingleQuotedString(value).into(),
+        )),
+        data_type: sql_ast::DataType::Custom(
+            ObjectName(vec![sqlparser::ast::ObjectNamePart::Identifier(
+                sql_ast::Ident::new(type_name),
+            )]),
+            vec![],
+        ),
+        format: None,
+    }
+}
+
+/// Rewrites a trailing UTC offset to `+HH:MM`, the form SQLite and T-SQL
+/// document. Returns `None` when the value has no numeric offset.
+fn with_colon_in_offset(value: &str) -> Option<String> {
+    // TODO: promote parsing timezone handling to the parser; we should be storing
+    // structured data rather than strings in the AST
+    let offset = Regex::new(r"([+-]\d{2}):?(\d{2})$").unwrap();
+    let groups = offset.captures(value)?;
+    let replacement = format!("{}:{}", &groups[1], &groups[2]);
+    Some(offset.replace(value, replacement.as_str()).to_string())
+}
+
 fn translate_datetime_literal_with_sqlite_function(
     data_type: sql_ast::DataType,
     value: String,
 ) -> sql_ast::Expr {
-    // TODO: promote parsing timezone handling to the parser; we should be storing
-    // structured data rather than strings in the AST
-    let timezone_indicator_regex = Regex::new(r"([+-]\d{2}):?(\d{2})$").unwrap();
-    let time_value = if let Some(groups) = timezone_indicator_regex.captures(value.as_str()) {
-        // formalize the timezone indicator to be [+-]HH:MM
-        // ref: https://www.sqlite.org/lang_datefunc.html
-        timezone_indicator_regex
-            .replace(&value, format!("{}:{}", &groups[1], &groups[2]).as_str())
-            .to_string()
-    } else {
-        value
-    };
+    // ref: https://www.sqlite.org/lang_datefunc.html
+    let time_value = with_colon_in_offset(&value).unwrap_or(value);
 
     let arg = FunctionArg::Unnamed(FunctionArgExpr::Expr(sql_ast::Expr::Value(
         Value::SingleQuotedString(time_value).into(),
@@ -754,16 +989,27 @@ pub(super) fn translate_sstring(
     items: Vec<InterpolateItem<rq::Expr>>,
     ctx: &mut Context,
 ) -> Result<String> {
-    Ok(items
-        .into_iter()
-        .map(|s_string_item| match s_string_item {
-            InterpolateItem::String(string) => Ok(string),
+    let mut text = String::new();
+    for item in items {
+        match item {
+            InterpolateItem::String(string) => text += &string,
             InterpolateItem::Expr { expr, .. } => {
-                translate_expr(*expr, ctx).map(|expr| expr.into_source())
+                let arg = translate_expr(*expr, ctx)?.into_source();
+                push_interpolated(&mut text, &arg);
             }
-        })
-        .collect::<Result<Vec<String>>>()?
-        .join(""))
+        }
+    }
+    Ok(text)
+}
+
+/// Appends an interpolated operand, parenthesizing it when `-` followed by
+/// `-` would otherwise start a SQL line comment (e.g. `-{x}` with `x = -1`).
+pub(super) fn push_interpolated(text: &mut String, arg: &str) {
+    if text.ends_with('-') && arg.starts_with('-') {
+        *text += &format!("({arg})");
+    } else {
+        *text += arg;
+    }
 }
 
 /// Aggregate several ordered ranges into one, computing the intersection.
@@ -1205,7 +1451,7 @@ impl SQLExpression for sql_ast::Expr {
             sql_ast::Expr::Like { .. }
             | sql_ast::Expr::ILike { .. }
             | sql_ast::Expr::Between { .. }
-            | sql_ast::Expr::InList { .. } => PREDICATE_STRENGTH,
+            | sql_ast::Expr::In { .. } => PREDICATE_STRENGTH,
 
             sql_ast::Expr::IsNull(_) | sql_ast::Expr::IsNotNull(_) => 5,
 
@@ -1550,6 +1796,56 @@ mod test {
     }
 
     #[test]
+    fn test_comparison_operand_is_parenthesized() {
+        // SQLite ranks `IN`, `LIKE` and `BETWEEN` alongside `=` and below
+        // `<`, and PostgreSQL doesn't chain comparisons, so a predicate or
+        // comparison operand of a comparison keeps its parentheses (#6466).
+        let query = r#"
+        from t
+        filter (a == (b | in [1, 2]))
+        filter (c < (d | in 1..3))
+        filter ((e | text.starts_with "x") == f)
+        filter (g == (h == i))
+        filter (j + 1 == k)
+        "#;
+        insta::assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        WHERE
+          a = (b IN (1, 2))
+          AND c < (d BETWEEN 1 AND 3)
+          AND (e LIKE CONCAT('x', '%')) = f
+          AND g = (h = i)
+          AND j + 1 = k
+        ");
+    }
+
+    #[test]
+    fn test_comparison_operand_regexp_is_parenthesized_sqlite() {
+        // SQLite ranks `REGEXP` with `LIKE`, so it takes the same parentheses
+        // as a comparison operand.
+        let query = r#"
+        prql target:sql.sqlite
+        from t
+        filter (a == (b ~= "x"))
+        filter ((c ~= "y") < d)
+        filter (e ~= "z")
+        "#;
+        insta::assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        WHERE
+          a = (b REGEXP 'x')
+          AND (c REGEXP 'y') < d
+          AND e REGEXP 'z'
+        ");
+    }
+
+    #[test]
     fn test_non_associative_right_operand_of_multiply_is_parenthesized() {
         // `a * (b % c)` and `a * (b / c)` aren't `(a * b) % c` and `(a * b) / c`
         let query = "
@@ -1569,6 +1865,191 @@ mod test {
           19 + y - 2 AS a
         FROM
           t
+        ");
+    }
+
+    #[test]
+    fn test_sstring_negating_a_negative_operand() {
+        // `-{b}` with a negative `b` would otherwise emit `--1`, a SQL comment
+        let query = r#"
+        from a
+        derive {b = -1}
+        select {z = s"-{b}"}
+        "#;
+        insta::assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          -(-1) AS z
+        FROM
+          a
+        ");
+    }
+
+    #[test]
+    fn test_mysql_milliseconds_interval() {
+        // MySQL's interval units stop at MICROSECOND
+        let query = r#"
+        prql target:sql.mysql
+        from t
+        derive {a = d + 5milliseconds, b = d + 5microseconds}
+        "#;
+        insta::assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          d + INTERVAL 5000 MICROSECOND AS a,
+          d + INTERVAL 5 MICROSECOND AS b
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_postgres_datetime_with_offset() {
+        // `TIME '…'` and `TIMESTAMP '…'` literals on Postgres ignore the offset
+        let query = r#"
+        prql target:sql.postgres
+        from t
+        derive {
+            a = @2020-01-01T10:00:00+05:00,
+            b = @2020-01-01T10:00:00Z,
+            c = @2020-01-01T10:00:00-0800,
+            d = @2020-01-01T10:00:00,
+            e = @10:00+05:00,
+            f = @10:00,
+        }
+        "#;
+        insta::assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          TIMESTAMPTZ '2020-01-01T10:00:00+0500' AS a,
+          TIMESTAMPTZ '2020-01-01T10:00:00Z' AS b,
+          TIMESTAMPTZ '2020-01-01T10:00:00-0800' AS c,
+          TIMESTAMP '2020-01-01T10:00:00' AS d,
+          TIMETZ '10:00+0500' AS e,
+          TIME '10:00' AS f
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_mssql_datetime_literals_and_intervals() {
+        // T-SQL has no typed-string literals and no `INTERVAL`
+        let query = r#"
+        prql target:sql.mssql
+        from t
+        select {
+            a = @2020-01-01,
+            b = @2020-01-01T10:00:00,
+            c = @2020-01-01T10:00:00+05:00,
+            d = @2020-01-01T10:00:00Z,
+            e = @10:00:00,
+            f = x + 3days,
+            g = x - 2hours,
+            h = 1weeks + x,
+            i = x + 1days + 5milliseconds,
+            j = @2020-01-01 - -3months,
+        }
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          CAST('2020-01-01' AS DATE) AS a,
+          CAST('2020-01-01T10:00:00' AS DATETIME2) AS b,
+          CAST('2020-01-01T10:00:00+05:00' AS DATETIMEOFFSET) AS c,
+          CAST('2020-01-01T10:00:00Z' AS DATETIMEOFFSET) AS d,
+          CAST('10:00:00' AS TIME) AS e,
+          DATEADD(day, 3, x) AS f,
+          DATEADD(hour, -2, x) AS g,
+          DATEADD(week, 1, x) AS h,
+          DATEADD(millisecond, 5, DATEADD(day, 1, x)) AS i,
+          DATEADD(month, 3, CAST('2020-01-01' AS DATE)) AS j
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_sqlite_intervals() {
+        let query = r#"
+        prql target:sql.sqlite
+        from t
+        select {
+            a = x + 3days,
+            b = x - 2hours,
+            c = 1years + x,
+            d = x + 2weeks,
+            e = x + 1days + 30minutes,
+            f = @2020-01-01 - -3months,
+            g = @2020-01-01 + 1days + 1months,
+            h = @2020-01-01 + 2hours,
+            i = @2020-01-01T10:00:00 + 1days,
+        }
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          DATETIME(x, '+3 days') AS a,
+          DATETIME(x, '-2 hours') AS b,
+          DATETIME(x, '+1 years') AS c,
+          DATETIME(x, '+14 days') AS d,
+          DATETIME(DATETIME(x, '+1 days'), '+30 minutes') AS e,
+          DATE(DATE('2020-01-01'), '+3 months') AS f,
+          DATE(DATE(DATE('2020-01-01'), '+1 days'), '+1 months') AS g,
+          DATETIME(DATE('2020-01-01'), '+2 hours') AS h,
+          DATETIME(DATETIME('2020-01-01T10:00:00'), '+1 days') AS i
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_interval_without_date_on_mssql_and_sqlite() {
+        let query = r#"
+        prql target:sql.sqlite
+        from t
+        select {a = 3days}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap_err(), @"
+        Error: `3days` can't be compiled on its own for sql.sqlite, which has no interval type
+        ↳ Hint: an interval can be added to or subtracted from a date or timestamp
+        ");
+
+        let query = r#"
+        prql target:sql.mssql
+        from t
+        select {a = 3days}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap_err(), @"
+        Error: `3days` can't be compiled on its own for sql.mssql, which has no interval type
+        ↳ Hint: an interval can be added to or subtracted from a date or timestamp
+        ");
+
+        let query = r#"
+        prql target:sql.sqlite
+        from t
+        select {a = x + 5milliseconds}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap_err(), @"
+        Error:
+           ╭─[ :4:25 ]
+           │
+         4 │         select {a = x + 5milliseconds}
+           │                         ──────┬──────
+           │                               ╰──────── `milliseconds` intervals are not supported on sql.sqlite, whose `DATETIME` keeps whole seconds
+        ───╯
+        ");
+
+        let query = r#"
+        prql target:sql.sqlite
+        from t
+        select {a = x + 2000000000000000000weeks}
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap_err(), @"
+        Error:
+           ╭─[ :4:25 ]
+           │
+         4 │         select {a = x + 2000000000000000000weeks}
+           │                         ────────────┬───────────
+           │                                     ╰───────────── Interval `2000000000000000000weeks` is too large
+        ───╯
         ");
     }
 }

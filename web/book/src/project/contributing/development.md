@@ -78,8 +78,8 @@ website, we have a few options:
   cargo test
   ```
 
-  ...and if that doesn't complete successfully, ensure we have Python >= 3.9, to
-  compile `prqlc-python`.
+  ...and if that doesn't complete successfully, ensure we have Python >= 3.10,
+  to compile `prqlc-python`.
 
 - For more involved contributions, such as building the website, playground,
   book, or some release artifacts, we'll need some additional tools. But we
