@@ -76,6 +76,8 @@
   successfully without formatting anything. `lex`, `debug annotate` and
   `experimental highlight` report the same rather than claiming to have found
   multiple sources. (@prql-bot, #6587)
+- `prqlc watch` keeps a Jinja interpolation intact when digits directly follow
+  it. (@prql-bot, #6567)
 - `prqlc compile` on a directory with more than one root-level file starting
   with an uppercase letter reports the candidates as an error. It previously
   picked one of them at random as the root module. Files inside an uppercase
@@ -130,6 +132,11 @@
 - `prqlc fmt` keeps the parentheses around an aliased parameter default, such as
   `func x y:(a = 1) -> x + y`. Dropping them produced output that failed to
   parse. (@prql-bot, #6539)
+- A table variable that isn't joined into the relation, used as a value in
+  `derive`, `select`, `group`, `sort` or a `case` branch, reports
+  `table variable cannot be used as a scalar value`, as it already did as an
+  operator argument. `derive x = t` previously compiled to the bare name `t`.
+  (@prql-bot, #6525)
 - Joining a pipeline that selects two or more unnamed expressions references its
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the
@@ -373,6 +380,9 @@
   hit, so a failure that produces no compiler diagnostic — an unwritable `.sql`
   output path, say — left the watcher running silently and writing nothing.
   (@prql-bot, #6313)
+- Allow a derived column to share its name with the source relation (e.g.
+  `from sales.sales | derive {sales = ...}`), which previously failed to resolve
+  the remaining columns. (@lukapeschke, #6020)
 
 - `prqlc debug annotate` no longer prints a blank line after each line that
   follows the last annotated line, such as trailing comments. (@prql-bot, #6477)
@@ -382,6 +392,10 @@
 
 **Documentation**:
 
+- The book documents the `.*` wildcard: `rel.*` selects all of a relation's
+  columns, and `this.*` all columns of the current relation, including ones
+  computed earlier in the pipeline. The tutorial's `select` section links to it.
+  (@kevinhongzl, #6475)
 - The literals reference page lists `@2022-12-31T16:54+02:00` and
   `@2022-12-31T16:54+0200`, not `@2022-12-31T16:54+02`, as timestamps in UTC+2,
   since a timezone offset must include minutes, and lists `@16:54+02:00` as a
