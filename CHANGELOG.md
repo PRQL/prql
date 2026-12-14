@@ -29,6 +29,12 @@
 
 **Fixes**:
 
+- Selecting from a relation that joins two tables no longer repeats its wildcard
+  as `SELECT *, *`. (@jayspyroyale, #6680)
+- A `case` inside an aggregate that is part of a larger expression, such as
+  `(sum (case [...])) * 100`, stays in the grouped `SELECT` rather than moving
+  into a CTE without a `GROUP BY`, which produced invalid SQL. (@jayspyroyale,
+  #6677)
 - On `sql.mssql`, date, time and timestamp literals compile to
   `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
   and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
@@ -377,6 +383,10 @@
 - The book's parameters page states which characters a parameter name can
   contain, rather than calling it an arbitrary alphanumeric string. (@prql-bot,
   #6536)
+- The book documents the `.*` wildcard: `rel.*` selects all of a relation's
+  columns, and `this.*` all columns of the current relation, including ones
+  computed earlier in the pipeline. The tutorial's `select` section links to it.
+  (@kevinhongzl, #6475)
 - The literals reference page lists `@2022-12-31T16:54+02:00` and
   `@2022-12-31T16:54+0200`, not `@2022-12-31T16:54+02`, as timestamps in UTC+2,
   since a timezone offset must include minutes, and lists `@16:54+02:00` as a
@@ -481,6 +491,8 @@
   (@prql-bot, #6488)
 - The playground's results table shows a NULL timestamp as `null` rather than
   `1970-01-01T00:00:00.000Z`. (@prql-bot, #6489)
+- The playground's results table shows decimal values with their decimal point,
+  such as `1.23` rather than `123`. (@prql-bot, #6675)
 - The playground no longer depends on `web-vitals`. `reportWebVitals` was called
   with no argument, and its body is guarded on that argument being a function —
   so the dynamic `import("web-vitals")` inside it never ran. It was Create React
@@ -563,6 +575,10 @@
 
 - [Prism.js](https://prismjs.com/) (v2 branch) has syntax highlighting for PRQL.
   (@vanillajonathan, #6576)
+
+- `prqlc-c` can now be built for `wasm32-unknown-emscripten`. It previously
+  compiled to an empty library on all wasm targets, so C/C++ programs built with
+  Emscripten could not use it. (@ywelsch, #6506)
 
 **Internal changes**:
 

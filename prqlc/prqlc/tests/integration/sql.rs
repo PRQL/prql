@@ -5307,6 +5307,38 @@ fn test_exclude_columns_07() {
 }
 
 #[test]
+fn test_select_from_relation_with_joined_wildcards() {
+    // https://github.com/PRQL/prql/issues/2965
+    assert_snapshot!(compile(r#"
+    let top_50 = (
+      from inv=invoice_items
+      join side:left t=tracks (==track_id)
+    )
+
+    from top_50
+    take 1
+    "#).unwrap(),
+        @"
+    WITH
+    top_50 AS (
+      SELECT
+        inv.*,
+        t.*
+      FROM
+        invoice_items AS inv
+        LEFT OUTER JOIN tracks AS t ON inv.track_id = t.track_id
+    )
+    SELECT
+      *
+    FROM
+      top_50
+    LIMIT
+      1
+    "
+    );
+}
+
+#[test]
 fn test_custom_transforms() {
     assert_snapshot!(compile(r#"
     let my_transform = (
@@ -6957,6 +6989,37 @@ fn test_aggregate_of_cast() {
       COALESCE(SUM(CAST(artist_id AS int)), 0) AS total_cast
     FROM
       artists
+    ");
+}
+
+#[test]
+fn test_aggregate_of_case_in_expression() {
+    // https://github.com/PRQL/prql/issues/5175 — a case inside an aggregate
+    // that is part of a larger expression stays in the grouped SELECT.
+    assert_snapshot!(compile(
+        r###"
+    from t
+    group {g} (aggregate {
+      n = (sum (case [x < 10 => 1, true => 0])) * 100 / (count this)
+    })
+        "###,
+    )
+    .unwrap(), @"
+    SELECT
+      g,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN x < 10 THEN 1
+            ELSE 0
+          END
+        ),
+        0
+      ) * 100 / COUNT(*) AS n
+    FROM
+      t
+    GROUP BY
+      g
     ");
 }
 
