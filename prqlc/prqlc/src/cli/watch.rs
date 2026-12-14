@@ -1,10 +1,14 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 
 use anyhow::{anyhow, Result};
 use clap::Parser;
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
+use prqlc::pr::StmtKind;
+use prqlc::sql::Dialect;
+use prqlc::Target;
 use walkdir::WalkDir;
 
 use super::jinja;
@@ -141,12 +145,30 @@ fn compile_path(path: &Path, opt: &prqlc::Options) -> Result<()> {
     };
 
     // post-process Jinja
-    let sql_string = jinja::post_process(&sql_string, jinja_context);
+    let dialect = target_dialect(&prql_string, opt);
+    let sql_string = jinja::post_process(&sql_string, jinja_context, dialect);
 
     // write
     fs::write(sql_path, sql_string)?;
 
     Ok(())
+}
+
+/// The dialect `prql_string` compiles to: the one in `opt`, else the one in
+/// the query's `prql target:` header. `None` means the generic dialect.
+pub(super) fn target_dialect(prql_string: &str, opt: &prqlc::Options) -> Option<Dialect> {
+    let Target::Sql(dialect) = opt.target;
+    if dialect.is_some() {
+        return dialect;
+    }
+
+    let pl = prqlc::prql_to_pl(prql_string).ok()?;
+    let target = pl.stmts.iter().find_map(|stmt| match &stmt.kind {
+        StmtKind::QueryDef(def) => def.other.get("target"),
+        _ => None,
+    })?;
+    let Target::Sql(dialect) = Target::from_str(target).ok()?;
+    dialect
 }
 
 #[cfg(test)]

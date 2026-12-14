@@ -241,9 +241,11 @@ fn keyword<'a>() -> impl Parser<'a, ParserInput<'a>, TokenKind, ParserError<'a>>
 fn param<'a>() -> impl Parser<'a, ParserInput<'a>, TokenKind, ParserError<'a>> {
     just('$')
         .ignore_then(
+            // A name must follow the `$`
             any()
                 .filter(|c: &char| c.is_alphanumeric() || *c == '_' || *c == '.')
                 .repeated()
+                .at_least(1)
                 .to_slice()
                 .map(|s: &str| s.to_string()),
         )

@@ -1176,8 +1176,11 @@ impl Lineage {
     }
 
     /// Names of the columns of an input that the previous frame excluded and
-    /// doesn't contain otherwise.
+    /// doesn't contain as a column of that same input (e.g. a `group` key).
+    /// A derived column that only shares the name doesn't count: the input's
+    /// column stays excluded.
     fn prev_excluded(&self, input_id: usize) -> HashSet<String> {
+        let input_name = self.find_input(input_id).map(|i| &i.name);
         let mut excluded = HashSet::new();
         for col in &self.prev_columns {
             if let LineageColumn::All {
@@ -1195,7 +1198,9 @@ impl Lineage {
                 name: Some(name), ..
             } = col
             {
-                excluded.remove(&name.name);
+                if input_name.is_some() && name.path.first() == input_name {
+                    excluded.remove(&name.name);
+                }
             }
         }
         excluded
