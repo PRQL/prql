@@ -29,6 +29,8 @@
 
 **Fixes**:
 
+- `prqlc watch` no longer wraps a Jinja interpolation in identifier quotes on
+  Snowflake and Oracle. (@prql-bot, #6689)
 - Columns excluded with `select !{...}` stay excluded after a later `select` or
   `group`, rather than coming back in the star. (@jayspyroyale, #6678)
 - A column excluded with `select !{...}` stays excluded when a later `derive`
