@@ -38,7 +38,7 @@ log = { workspace = true }
 regex = "1.12.4"
 serde_yaml = { workspace = true }
 similar-asserts = { workspace = true }
-walkdir = "2.5.0"
+walkdir = "3.1.0"
 
 [package.metadata.release]
 tag-name = "{{version}}"
