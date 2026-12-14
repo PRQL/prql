@@ -25,7 +25,9 @@ Module { kw<"module"> Identifier "{" statements "}" }
 
 pipelineStatement { Pipeline (~ambigNewline newline+ | end)}
 
-Pipeline { CallExpression (pipe CallExpression)* | expression "|" Identifier }
+Pipeline { CallExpression (pipe CallExpression)* | expression "|" pipeStep (pipe pipeStep)* }
+
+pipeStep { Identifier | CallExpression }
 
 pipe { "|" | ~ambigNewline newline+ }
 
@@ -44,9 +46,15 @@ CallExpression { Identifier ArgList { (NamedArg | Declaration | test)+ } }
 NamedArg { ArgumentName { identPart } ":" expression }
 Declaration { DeclarationItem { identPart } "=" expression }
 DeclarationTuple { DeclarationItem { identPart } "=" expression }
-CaseBranch { expression "=>" expression }
+CaseBranch { test "=>" test }
 // Possibly we could only accept case branches inside the TupleExpression?
-CaseExpression { kw<"case"> TupleExpression }
+CaseExpression { kw<"case"> (TupleExpression | caseArray) }
+
+// The bracketed `case [...]` form; named ArrayExpression so it highlights like
+// other arrays.
+caseArray[@name="ArrayExpression"] {
+  "[" newline* CaseBranch (("," newline*) CaseBranch)* ","? newline* "]"
+}
 
 NestedPipeline { "(" newline* Pipeline ~ambigNewline newline? ")" }
 
@@ -63,7 +71,7 @@ testInner { binaryTest | unaryTest | expression }
 binaryTest[@name="BinaryExpression"] {
   testInner !or LogicOp<"||" | "??"> testInner |
   testInner !and LogicOp<"&&"> testInner |
-  testInner !compare (CompareOp<"==" | "!=" | "~=" | ">=" | "<=" | ">" | "<"> | kw<"in">) testInner
+  testInner !compare CompareOp<"==" | "!=" | "~=" | ">=" | "<=" | ">" | "<"> testInner
 }
 
 unaryTest[@name="UnaryExpression"] { !prefix LogicOp<"!"> testInner }
@@ -81,7 +89,7 @@ expression[@isGroup=Expression] {
   Parameter |
   ParenthesizedExpression |
   RangeExpression |
-  Identifier |
+  Identifier ~eqPrefix |
   boolean |
   number |
   String | FString | RString | SString |
@@ -100,9 +108,14 @@ BinaryExpression {
 
 ParenthesizedExpression { "(" expression ")" }
 
+// `~eqPrefix` marks the one place `==` is ambiguous: after an identifier in a
+// tuple, `a ==` could start a call whose argument is the `==col` shorthand, or
+// a comparison in a case branch such as `{a == 1 => ...}`. Only the `=>` that
+// follows tells them apart, so the parser explores both and keeps the one that
+// parses.
 UnaryExpression {
   !prefix ArithOp<"+" | "-"> expression |
-  !prefix CompareOp<"=="> Identifier
+  ~eqPrefix CompareOp<"=="> Identifier
 }
 
 // Because this is outside tokens, we can't disallow whitespace.

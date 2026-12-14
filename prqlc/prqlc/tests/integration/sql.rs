@@ -387,12 +387,14 @@ fn date_trunc_snowflake() {
     "#);
 }
 
-#[test]
-fn date_trunc_unsupported_dialects() {
-    // SQLite has no DATE_TRUNC function
+#[rstest]
+#[case::sqlite(sql::Dialect::SQLite)]
+#[case::mysql(sql::Dialect::MySql)]
+fn date_trunc_unsupported_dialects(#[case] dialect: sql::Dialect) {
+    // Neither SQLite nor MySQL has a DATE_TRUNC function
     assert!(compile_with_sql_dialect(
         r#"from events | select (event_time | date.trunc "day")"#,
-        sql::Dialect::SQLite
+        dialect
     )
     .is_err());
 }
@@ -426,7 +428,6 @@ fn date_to_text_bigquery_rfc3339() {
 #[case::duckdb(sql::Dialect::DuckDb, "DATE_TRUNC('day', event_time)")]
 #[case::postgres(sql::Dialect::Postgres, "DATE_TRUNC('day', event_time)")]
 #[case::mssql(sql::Dialect::MsSql, "DATETRUNC(day, event_time)")]
-#[case::mysql(sql::Dialect::MySql, "DATE_TRUNC('day', event_time)")]
 #[case::clickhouse(sql::Dialect::ClickHouse, "DATE_TRUNC('day', event_time)")]
 #[case::bigquery(sql::Dialect::BigQuery, "DATE_TRUNC(event_time, DAY)")]
 fn date_trunc_operator(#[case] dialect: sql::Dialect, #[case] expected_date_trunc: &'static str) {
@@ -5244,6 +5245,45 @@ fn test_exclude_columns_06() {
 }
 
 #[test]
+fn test_exclude_relation_and_nested_tuple() {
+    // A relation name and a nested tuple resolve to tuples, not identifiers.
+    assert_snapshot!(compile(r#"
+    from t
+    join u (==id)
+    select !{u}
+    "#).unwrap(), @"
+    SELECT
+      t.*
+    FROM
+      t
+      INNER JOIN u ON t.id = u.id
+    ");
+
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{ {a, b} }
+    "#).unwrap(), @"
+    SELECT
+      c
+    FROM
+      t
+    ");
+
+    // A nested complement excludes everything but its own exclusions.
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{!{a}}
+    "#).unwrap(), @"
+    SELECT
+      a
+    FROM
+      t
+    ");
+}
+
+#[test]
 fn test_exclude_columns_07() {
     assert_snapshot!(compile(r#"
     prql target:sql.duckdb
@@ -5262,6 +5302,38 @@ fn test_exclude_columns_07() {
       * EXCLUDE (bar)
     FROM
       table_0
+    "
+    );
+}
+
+#[test]
+fn test_select_from_relation_with_joined_wildcards() {
+    // https://github.com/PRQL/prql/issues/2965
+    assert_snapshot!(compile(r#"
+    let top_50 = (
+      from inv=invoice_items
+      join side:left t=tracks (==track_id)
+    )
+
+    from top_50
+    take 1
+    "#).unwrap(),
+        @"
+    WITH
+    top_50 AS (
+      SELECT
+        inv.*,
+        t.*
+      FROM
+        invoice_items AS inv
+        LEFT OUTER JOIN tracks AS t ON inv.track_id = t.track_id
+    )
+    SELECT
+      *
+    FROM
+      top_50
+    LIMIT
+      1
     "
     );
 }
@@ -5722,6 +5794,21 @@ fn test_loop_2() {
 }
 
 #[test]
+fn test_loop_nested() {
+    // A recursive CTE can't be nested inside another one's step, so the step
+    // would reference an outer CTE that hasn't been defined yet.
+    assert_snapshot!(compile(r#"
+    from x
+    loop (
+      filter a < 3
+      loop (filter a < 2)
+    )
+    "#).unwrap_err(),
+        @"Error: nested `loop` is not supported"
+    );
+}
+
+#[test]
 fn test_params() {
     assert_snapshot!(compile(r#"
     from invoices
@@ -5948,7 +6035,34 @@ fn test_read_parquet_duckdb() {
     "
     );
 
-    // TODO: `from x=(read_parquet 'x.parquet')` currently fails
+    // An aliased `read_parquet` call can be referenced by its alias
+    assert_snapshot!(compile(r#"
+    from x=(std.read_parquet 'x.parquet')
+    join y=(std.read_parquet 'y.parquet') (x.foo == y.foo)
+    select {x.foo, y.bar}
+    "#).unwrap(),
+        @"
+    WITH
+    table_0 AS (
+      SELECT
+        *
+      FROM
+        read_parquet('x.parquet')
+    ),
+    table_1 AS (
+      SELECT
+        *
+      FROM
+        read_parquet('y.parquet')
+    )
+    SELECT
+      table_0.foo,
+      table_1.bar
+    FROM
+      table_0
+      INNER JOIN table_1 ON table_0.foo = table_1.foo
+    "
+    );
 }
 
 #[test]
@@ -6875,6 +6989,37 @@ fn test_aggregate_of_cast() {
       COALESCE(SUM(CAST(artist_id AS int)), 0) AS total_cast
     FROM
       artists
+    ");
+}
+
+#[test]
+fn test_aggregate_of_case_in_expression() {
+    // https://github.com/PRQL/prql/issues/5175 — a case inside an aggregate
+    // that is part of a larger expression stays in the grouped SELECT.
+    assert_snapshot!(compile(
+        r###"
+    from t
+    group {g} (aggregate {
+      n = (sum (case [x < 10 => 1, true => 0])) * 100 / (count this)
+    })
+        "###,
+    )
+    .unwrap(), @"
+    SELECT
+      g,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN x < 10 THEN 1
+            ELSE 0
+          END
+        ),
+        0
+      ) * 100 / COUNT(*) AS n
+    FROM
+      t
+    GROUP BY
+      g
     ");
 }
 

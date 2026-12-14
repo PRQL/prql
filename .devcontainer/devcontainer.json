@@ -2,18 +2,20 @@
 {
   "image": "ghcr.io/prql/prql-devcontainer-base:latest",
   "features": {
-    "ghcr.io/devcontainers/features/hugo:1": {},
+    // Pinned: on `latest` the feature looks the version up through an
+    // unauthenticated api.github.com call, and a rate-limited reply leaves
+    // the version empty so the download 404s (devcontainers/features#458).
+    // Bump by hand; `build-web` installs Hugo separately.
+    "ghcr.io/devcontainers/features/hugo:1": {
+      "version": "0.170.1"
+    },
     "ghcr.io/devcontainers/features/python:1": {},
     "ghcr.io/devcontainers/features/node:2": {},
     "ghcr.io/eitsupi/devcontainer-features/go-task:1": {},
     "ghcr.io/eitsupi/devcontainer-features/jq-likes:2": {
       "yqVersion": "latest"
     },
-    // DuckDB 2.0 renamed its CLI release assets, which this feature can't yet
-    // download; keep it on 1.x, matching the `duckdb` crate
-    "ghcr.io/eitsupi/devcontainer-features/duckdb-cli:1": {
-      "version": "1"
-    },
+    "ghcr.io/eitsupi/devcontainer-features/duckdb-cli:1": {},
     "ghcr.io/rocker-org/devcontainer-features/apt-packages:1": {
       "packages": "cmake,sqlite3"
     }
@@ -42,9 +44,14 @@
       "type": "volume"
     }
   ],
+  // The Python feature (since 1.8.2) leaves `$PIPX_HOME` writable only by the
+  // build-time `vscode` UID. On Linux the CLI then remaps `vscode` to the host
+  // UID, so `pipx install` can't write its logs or venvs until it is re-owned.
+  // That runs in `install-python-deps`, since postCreateCommand entries run in
+  // parallel.
   "postCreateCommand": {
     "set-ownership": "sudo chown vscode target /usr/local/cargo/registry/",
-    "install-python-deps": "pipx install uv && task install-maturin && uv tool install pre-commit",
+    "install-python-deps": "sudo chown -R vscode \"$PIPX_HOME\" && pipx install uv && task install-maturin && uv tool install pre-commit",
     "install-npm-dependencies": "task install-npm-dependencies"
   }
 }
