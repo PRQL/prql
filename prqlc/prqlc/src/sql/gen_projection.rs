@@ -123,12 +123,17 @@ pub(super) fn translate_wildcards(ctx: &AnchorContext, cols: Vec<CId>) -> (Vec<C
 fn deduplicate_select_items(items: &mut Vec<SelectItem>) {
     // Dropping all duplicated identifiers
     let mut seen = HashSet::new();
+    let mut seen_wildcards = HashSet::new();
     items.retain(|select_item| match select_item {
         SelectItem::UnnamedExpr(sql_ast::Expr::CompoundIdentifier(idents)) => {
             // If any of the identifiers hadn't been seen yet, retain the expr
             idents.iter().any(|ident| seen.insert(ident.clone()))
         }
         SelectItem::ExprWithAlias { alias, .. } => seen.insert(alias.clone()),
+        // the same wildcard twice repeats all of its columns, e.g. `*, *`
+        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => {
+            seen_wildcards.insert(select_item.clone())
+        }
         _ => true,
     });
 }
