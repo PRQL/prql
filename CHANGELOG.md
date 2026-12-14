@@ -74,6 +74,10 @@
   successfully without formatting anything. `lex`, `debug annotate` and
   `experimental highlight` report the same rather than claiming to have found
   multiple sources. (@prql-bot, #6587)
+- An interval too large for a 64-bit integer, such as
+  `99999999999999999999days`, and a number that overflows a float, such as
+  `1e400`, are now errors. They previously compiled to `INTERVAL 1 DAY` and
+  `inf`. (@prql-bot, #6595)
 - `prqlc watch` keeps a Jinja interpolation intact when digits directly follow
   it. (@prql-bot, #6567)
 - `prqlc compile` on a directory with more than one root-level file starting
