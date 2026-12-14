@@ -27,7 +27,7 @@
             </div>
             <div class="col-lg-6 pt-4 pt-lg-0">
               <pre tabindex="0">
-          <code class="language-prql hljs" data-lang="prql">{{ $.Site.Data.examples.hero.prql }}</code>
+          <code class="language-prql hljs" data-lang="prql">{{ hugo.Data.examples.hero.prql }}</code>
         </pre>
             </div>
           </div>
@@ -106,7 +106,7 @@
                       aria-controls="v-pills-{{ $e }}"
                       aria-selected="false"
                     >
-                      {{ $example := or (index site.Data.examples $e) (errorf "couldn't find example %q (expected such a .yaml file in data/examples)" $e) }}
+                      {{ $example := or (index hugo.Data.examples $e) (errorf "couldn't find example %q (expected such a .yaml file in data/examples)" $e) }}
                       {{ $example.label }}
                     </button>
                   {{ end }}
@@ -122,7 +122,7 @@
                       aria-labelledby="v-pills-{{ $e }}-tab"
                       tabindex="0"
                     >
-                      {{ $example := index $.Site.Data.examples $e }}
+                      {{ $example := index hugo.Data.examples $e }}
                       <pre><code class="language-prql hljs" data-lang="prql">{{ $example.prql }}</code></pre>
                       <pre><code class="language-sql hljs" data-lang="sql">{{ $example.sql }}</code></pre>
                     </div>
