@@ -25,6 +25,9 @@ use regex::Regex;
 use sqlparser::tokenizer::{Location, Token, Tokenizer};
 
 const ANCHOR_PREFIX: &str = "_jinja_";
+/// Closes an anchor, so text that directly follows an interpolation (such as
+/// the digits in `{{ ref('orders') }}2024`) can't merge into its id.
+const ANCHOR_SUFFIX: &str = "_";
 
 #[derive(Debug)]
 pub enum JinjaBlock<'a> {
@@ -75,7 +78,7 @@ pub fn pre_process(source: &str) -> Result<(String, JinjaContext<'_>)> {
                 if let Some(JinjaToken::Ident("config" | "set")) = tokens.get(1) {
                     context.header.push(source_span);
                 } else {
-                    let id = format!("{ANCHOR_PREFIX}{next_anchor_id}");
+                    let id = format!("{ANCHOR_PREFIX}{next_anchor_id}{ANCHOR_SUFFIX}");
                     next_anchor_id += 1;
 
                     anchored_source += &id;
@@ -124,7 +127,7 @@ pub fn post_process(source: &str, context: JinjaContext, dialect: Option<Dialect
 
 /// Replace each anchor in `source` with its value, wherever it appears.
 fn replace_anchors(source: &str, anchor_map: &HashMap<String, &str>) -> String {
-    let re = Regex::new(&format!(r"{ANCHOR_PREFIX}\d+")).unwrap();
+    let re = Regex::new(&format!(r"{ANCHOR_PREFIX}\d+{ANCHOR_SUFFIX}")).unwrap();
 
     let mut res = String::new();
     let mut last_index = 0;
@@ -244,9 +247,9 @@ mod test {
         // everything from the start of the file.
         let src = "from a\n{{ foo }}\nfrom b = {{ bar }}";
         let (pre_proc_text, ctx) = pre_process(src).unwrap();
-        insta::assert_yaml_snapshot!(pre_proc_text, @r#""from a\n_jinja_0\nfrom b = _jinja_1""#);
-        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_0"], @r#""{{ foo }}""#);
-        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_1"], @r#""{{ bar }}""#);
+        insta::assert_yaml_snapshot!(pre_proc_text, @r#""from a\n_jinja_0_\nfrom b = _jinja_1_""#);
+        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_0_"], @r#""{{ foo }}""#);
+        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_1_"], @r#""{{ bar }}""#);
         let post_proc_text = post_process(&pre_proc_text, ctx, None);
         insta::assert_snapshot!(post_proc_text, @"
         from a
@@ -259,8 +262,8 @@ mod test {
     fn test_pre_process() {
         let src = r###"from in_process = {{ source('salesforce', 'in_process') }}"###;
         let (pre_proc_text, ctx) = pre_process(src).unwrap();
-        insta::assert_yaml_snapshot!(pre_proc_text, @"from in_process = _jinja_0");
-        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_0"], @r#""{{ source('salesforce', 'in_process') }}""#);
+        insta::assert_yaml_snapshot!(pre_proc_text, @"from in_process = _jinja_0_");
+        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_0_"], @r#""{{ source('salesforce', 'in_process') }}""#);
     }
 
     #[test]
@@ -278,8 +281,8 @@ mod test {
         // slice would land mid-character.
         let src = r###"from café = {{ source('salesforce', 'in_process') }}"###;
         let (pre_proc_text, ctx) = pre_process(src).unwrap();
-        insta::assert_yaml_snapshot!(pre_proc_text, @"from café = _jinja_0");
-        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_0"], @r#""{{ source('salesforce', 'in_process') }}""#);
+        insta::assert_yaml_snapshot!(pre_proc_text, @"from café = _jinja_0_");
+        insta::assert_yaml_snapshot!(ctx.anchor_map["_jinja_0_"], @r#""{{ source('salesforce', 'in_process') }}""#);
     }
 
     fn compile_with_jinja(src: &str, opt: &prqlc::Options) -> String {
@@ -293,11 +296,21 @@ mod test {
         prqlc::Options::default().no_signature()
     }
 
-    /// `post_process` on hand-written SQL, with `_jinja_0` standing for
+    /// `post_process` on hand-written SQL, with `_jinja_0_` standing for
     /// `{{ var('n') }}`.
     fn post_process_one(sql: &str, dialect: Dialect) -> String {
         let (_, ctx) = pre_process("{{ var('n') }}").unwrap();
         post_process(sql, ctx, Some(dialect))
+    }
+
+    #[test]
+    fn test_interpolation_followed_by_digits() {
+        assert_snapshot!(compile_with_jinja("from {{ ref('orders') }}2024", &opts()), @"
+        SELECT
+          *
+        FROM
+          {{ ref('orders') }}2024
+        ");
     }
 
     #[test]
@@ -371,7 +384,7 @@ select {x = s"""'"{{ var('n') }}"'""", y = {{ var('y') }}}"#;
         // Backslash-escaped quote in a literal, a dollar-quoted literal, and
         // an identifier holding more than the anchor.
         assert_snapshot!(post_process_one(
-            r#"SELECT 'it\'s "_jinja_0"' AS a, $$"_jinja_0"$$ AS b, "_jinja_0""suffix" AS c, "_jinja_0" AS d FROM t"#,
+            r#"SELECT 'it\'s "_jinja_0_"' AS a, $$"_jinja_0_"$$ AS b, "_jinja_0_""suffix" AS c, "_jinja_0_" AS d FROM t"#,
             Dialect::Snowflake,
         ), @r#"SELECT 'it\'s "{{ var('n') }}"' AS a, $$"{{ var('n') }}"$$ AS b, "{{ var('n') }}""suffix" AS c, {{ var('n') }} AS d FROM t"#);
     }
@@ -379,7 +392,7 @@ select {x = s"""'"{{ var('n') }}"'""", y = {{ var('y') }}}"#;
     #[test]
     fn test_oracle_literals_kept() {
         assert_snapshot!(post_process_one(
-            r#"SELECT 'it''s "_jinja_0"' AS a, q'["_jinja_0"]' AS b, "_jinja_0" AS c FROM t"#,
+            r#"SELECT 'it''s "_jinja_0_"' AS a, q'["_jinja_0_"]' AS b, "_jinja_0_" AS c FROM t"#,
             Dialect::Oracle,
         ), @r#"SELECT 'it''s "{{ var('n') }}"' AS a, q'["{{ var('n') }}"]' AS b, {{ var('n') }} AS c FROM t"#);
     }
@@ -387,7 +400,7 @@ select {x = s"""'"{{ var('n') }}"'""", y = {{ var('y') }}}"#;
     #[test]
     fn test_non_ascii_before_quoted_anchor() {
         assert_snapshot!(post_process_one(
-            "SELECT 'café'\n  , \"_jinja_0\" AS d FROM t",
+            "SELECT 'café'\n  , \"_jinja_0_\" AS d FROM t",
             Dialect::Snowflake,
         ), @"
         SELECT 'café'
