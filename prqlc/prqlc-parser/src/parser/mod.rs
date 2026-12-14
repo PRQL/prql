@@ -202,50 +202,12 @@ mod tests {
     use crate::error::Error;
 
     fn parse_doc_comment(source: &str) -> Result<String, Vec<Error>> {
-        let tokens = crate::lexer::lex_source(source)?;
-        let semantic_tokens: Vec<_> = tokens
-            .0
-            .into_iter()
-            .filter(|token| {
-                !matches!(
-                    token.kind,
-                    crate::lexer::lr::TokenKind::Comment(_)
-                        | crate::lexer::lr::TokenKind::LineWrap(_)
-                )
-            })
-            .collect();
-
-        let input = semantic_tokens
-            .as_slice()
-            .map_span(|simple_span: SimpleSpan| {
-                let start_idx = simple_span.start();
-                let end_idx = simple_span.end();
-
-                let start = semantic_tokens
-                    .get(start_idx)
-                    .map(|t| t.span.start)
-                    .unwrap_or(0);
-                let end = semantic_tokens
-                    .get(end_idx.saturating_sub(1))
-                    .map(|t| t.span.end)
-                    .unwrap_or(start);
-
-                Span {
-                    start,
-                    end,
-                    source_id: 0,
-                }
-            });
-
-        let parser = doc_comment()
-            .then_ignore(new_line().repeated())
-            .then_ignore(end());
-        let (ast, errors) = parser.parse(input).into_output_errors();
-
-        if !errors.is_empty() {
-            return Err(errors.into_iter().map(Into::into).collect());
-        }
-        Ok(ast.unwrap())
+        crate::parse_test!(
+            source,
+            doc_comment()
+                .then_ignore(new_line().repeated())
+                .then_ignore(end())
+        )
     }
 
     #[test]

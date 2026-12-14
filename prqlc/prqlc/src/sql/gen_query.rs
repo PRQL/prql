@@ -91,6 +91,10 @@ fn translate_select_pipeline(
         })
         .try_collect()?;
 
+    if from.is_empty() {
+        from = from_dummy_table(ctx);
+    }
+
     let joins = pipeline
         .pluck(|t| t.into_join())
         .into_iter()
@@ -379,7 +383,8 @@ fn translate_relation_expr(relation_expr: RelationExpr, ctx: &mut Context) -> Re
                 partitions: vec![],
                 json_path: None,
                 sample: None,
-                index_hints: vec![],
+                index_directives: vec![],
+                inheritance: None,
             }
         }
         RelationExprKind::SubQuery(query) => {
@@ -522,6 +527,7 @@ fn translate_relation_literal(data: RelationLiteral, ctx: &Context) -> Result<sq
 
         return Ok(default_query(sql_ast::SetExpr::Select(Box::new(Select {
             projection: nulls,
+            from: from_dummy_table(ctx),
             selection: Some(sql_ast::Expr::Value(sql_ast::Value::Boolean(false).into())),
             ..default_select()
         }))));
@@ -539,6 +545,7 @@ fn translate_relation_literal(data: RelationLiteral, ctx: &Context) -> Result<sq
                     })
                 })
                 .try_collect()?,
+            from: from_dummy_table(ctx),
             ..default_select()
         }));
 
@@ -565,14 +572,15 @@ pub(super) fn translate_query_sstring(
     let string = translate_sstring(items, ctx)?;
 
     let re = Regex::new(r"(?i)^SELECT\b").unwrap();
-    let prefix = string.trim().get(0..7).unwrap_or_default();
+    let trimmed = string.trim();
 
-    if re.is_match(prefix) {
-        if let Some(string) = string.trim().strip_prefix(prefix) {
+    if let Some(keyword) = re.find(trimmed) {
+        let rest = trimmed[keyword.end()..].trim_start();
+        if !rest.is_empty() {
             return Ok(default_query(sql_ast::SetExpr::Select(Box::new(
                 sql_ast::Select {
                     projection: vec![sql_ast::SelectItem::UnnamedExpr(sql_ast::Expr::Identifier(
-                        sql_ast::Ident::new(string),
+                        sql_ast::Ident::new(rest),
                     ))],
                     ..default_select()
                 },
@@ -625,6 +633,31 @@ fn all(mut exprs: Vec<Expr>) -> Option<Expr> {
         };
     }
     Some(condition)
+}
+
+/// `FROM <dummy table>` for a `SELECT` with no source, on dialects that require
+/// a `FROM` clause; nothing elsewhere.
+fn from_dummy_table(ctx: &Context) -> Vec<TableWithJoins> {
+    (ctx.dialect.dummy_table().into_iter())
+        .map(|name| TableWithJoins {
+            relation: TableFactor::Table {
+                name: sql_ast::ObjectName(vec![sqlparser::ast::ObjectNamePart::Identifier(
+                    sql_ast::Ident::new(name),
+                )]),
+                alias: None,
+                args: None,
+                with_hints: vec![],
+                with_ordinality: false,
+                version: None,
+                partitions: vec![],
+                json_path: None,
+                sample: None,
+                index_directives: vec![],
+                inheritance: None,
+            },
+            joins: vec![],
+        })
+        .collect()
 }
 
 fn default_query(body: sql_ast::SetExpr) -> sql_ast::Query {
@@ -996,6 +1029,43 @@ mod test {
           table_2
         ORDER BY
           g
+        ");
+    }
+
+    #[test]
+    fn test_table_sstring_select_without_space() {
+        // The character after `SELECT` must be kept when no space follows it.
+        let sql = crate::tests::compile(r#"from s"select*from x""#).unwrap();
+        assert_snapshot!(sql, @"
+        WITH
+        table_0 AS (
+          SELECT
+            *
+          from
+            x
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        ");
+
+        let sql = crate::tests::compile(r#"from s"SELECT(1) AS a""#).unwrap();
+        assert_snapshot!(sql, @"
+        WITH
+        table_0 AS (
+          SELECT
+            (1) AS a)
+        SELECT
+          a
+        FROM
+          table_0
+        ");
+
+        // A bare `SELECT` with nothing after it is still rejected.
+        assert_snapshot!(crate::tests::compile(r#"from s"SELECT""#).unwrap_err(), @"
+        Error: s-strings representing a table must start with `SELECT `
+        ↳ Hint: this is a limitation by current compiler implementation
         ");
     }
 }
