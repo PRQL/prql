@@ -50,8 +50,10 @@ let lag = offset column -> s"LAG({column:0}, {offset:0})"
 
 let lead = offset column -> s"LEAD({column:0}, {offset:0})"
 
+@{window_frame=true}
 let first = column -> s"FIRST_VALUE({column:0})"
 
+@{window_frame=true}
 let last = column -> s"LAST_VALUE({column:0})"
 
 let rank = -> s"RANK()"
@@ -145,7 +147,6 @@ module date {
   # Clickhouse: https://clickhouse.com/docs/en/sql-reference/functions/date-time-functions#date_trunc
   # DuckDB: https://duckdb.org/docs/sql/functions/timestamp#date_truncdate_part-timestamp
   # MariaDB: https://mariadb.com/kb/en/date_format/
-  # MySQL: https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html#function_date-trunc
   # Postgres: https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-TRUNC
   # SQLite: https://www.sqlite.org/lang_datefunc.html
   # MSSQL: https://learn.microsoft.com/en-us/sql/t-sql/functions/datetrunc-transact-sql
@@ -334,7 +335,7 @@ module mysql {
   let div_i = l r -> s"({l} DIV {r:12})"
 
   @{binding_strength=100}
-  let mod = l r -> s"ROUND(MOD({l:0}, {r:0}))"
+  let mod = l r -> s"MOD({l:0}, {r:0})"
 
   # Date functions
   module date {
@@ -344,8 +345,8 @@ module mysql {
     let diff = unit start end -> s"TIMESTAMPDIFF({unit:0}, {start:0}, {end:0})"
     # MySQL uses NOW() function
     let now = -> s"NOW()"
-    # https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html#function_date-trunc
-    let trunc = unit column -> s"DATE_TRUNC({unit:0}, {column:0})"
+    # MySQL has no date truncation function
+    let trunc = unit column -> null
   }
 
   # 'c' for case-sensitive
@@ -455,7 +456,8 @@ module sqlite {
     let trunc = unit column -> null
   }
 
-  @{binding_strength=9}
+  # SQLite ranks `REGEXP` with `LIKE`, alongside `=` and below `< > <= >=`.
+  @{binding_strength=7}
   let regex_search = text pattern -> s"{text} REGEXP {pattern}"
 }
 
