@@ -29,6 +29,9 @@
 
 **Fixes**:
 
+- f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
+  target, parenthesizing operands for Oracle's precedence, where `||` ranks with
+  `+` and `-`. (@calin2k, #6453)
 - `remove` and `intersect` compile to `MINUS` and `INTERSECT`, or to joins for
   their multiset forms, on the `sql.oracle` target. Oracle has no `EXCEPT`,
   `DISTINCT` quantifier, `EXCEPT ALL` or `INTERSECT ALL` before 21c. (@calin2k,

@@ -819,6 +819,19 @@ impl DialectHandler for OracleDialect {
         false
     }
 
+    // `CONCAT` takes exactly two arguments before 23ai, so f-strings use `||`.
+    // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CONCAT.html
+    fn has_concat_function(&self) -> bool {
+        false
+    }
+
+    /// Oracle ranks `||` with binary `+` and `-`, evaluated left to right:
+    /// <https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/About-SQL-Operators.html>
+    /// That is `BinaryOperator::Plus`'s strength of `10`.
+    fn string_concat_binding_strength(&self) -> i32 {
+        10
+    }
+
     // Recursive subquery factoring has no `RECURSIVE` keyword, and requires a
     // column alias list on the recursive query.
     // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6__I2077142
