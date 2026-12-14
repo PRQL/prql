@@ -31,6 +31,8 @@
 
 - Columns excluded with `select !{...}` stay excluded after a later `select` or
   `group`, rather than coming back in the star. (@jayspyroyale, #6678)
+- Selecting from a relation that joins two tables no longer repeats its wildcard
+  as `SELECT *, *`. (@jayspyroyale, #6680)
 - A `case` inside an aggregate that is part of a larger expression, such as
   `(sum (case [...])) * 100`, stays in the grouped `SELECT` rather than moving
   into a CTE without a `GROUP BY`, which produced invalid SQL. (@jayspyroyale,

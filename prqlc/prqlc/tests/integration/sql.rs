@@ -5414,6 +5414,38 @@ fn test_exclude_columns_keep_group_key() {
 }
 
 #[test]
+fn test_select_from_relation_with_joined_wildcards() {
+    // https://github.com/PRQL/prql/issues/2965
+    assert_snapshot!(compile(r#"
+    let top_50 = (
+      from inv=invoice_items
+      join side:left t=tracks (==track_id)
+    )
+
+    from top_50
+    take 1
+    "#).unwrap(),
+        @"
+    WITH
+    top_50 AS (
+      SELECT
+        inv.*,
+        t.*
+      FROM
+        invoice_items AS inv
+        LEFT OUTER JOIN tracks AS t ON inv.track_id = t.track_id
+    )
+    SELECT
+      *
+    FROM
+      top_50
+    LIMIT
+      1
+    "
+    );
+}
+
+#[test]
 fn test_custom_transforms() {
     assert_snapshot!(compile(r#"
     let my_transform = (
