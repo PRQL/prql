@@ -29,6 +29,10 @@
 
 **Fixes**:
 
+- `remove` and `intersect` compile to `MINUS` and `INTERSECT`, or to joins for
+  their multiset forms, on the `sql.oracle` target. Oracle has no `EXCEPT`,
+  `DISTINCT` quantifier, `EXCEPT ALL` or `INTERSECT ALL` before 21c. (@calin2k,
+  #6452)
 - `loop` compiles to Oracle's recursive subquery factoring on the `sql.oracle`
   target: no `RECURSIVE` keyword, and the recursive CTE lists its columns.
   (@calin2k, #6451)
