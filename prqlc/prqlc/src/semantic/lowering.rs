@@ -23,7 +23,25 @@ use crate::{Error, Reason, Result, Span, WithErrorInfo};
 
 /// The error for a query whose main pipeline can't be found, worded by
 /// whether the query declares anything at all.
-pub(crate) fn missing_main_error(root_mod: &RootModule, span: Option<Span>) -> Error {
+pub(crate) fn missing_main_error(
+    root_mod: &RootModule,
+    main_path: &[String],
+    span: Option<Span>,
+) -> Error {
+    // `from t | filter x | in 5..10` does start with `from`, but its last step
+    // applies a non-transform function to the relation and produces a value.
+    if let Ok((decl, _)) = root_mod.find_main(main_path) {
+        if let DeclKind::Expr(expr) = &decl.kind {
+            if applies_function_to_relation(expr) {
+                return Error::new_simple(
+                    "the main pipeline must produce a relation, but this step produces a value",
+                )
+                .push_hint(NESTED_PIPELINE_HINT)
+                .with_span(expr.span.or(span));
+            }
+        }
+    }
+
     let user_declared_names: Vec<_> = root_mod
         .module
         .names
@@ -43,6 +61,20 @@ pub(crate) fn missing_main_error(root_mod: &RootModule, span: Option<Span>) -> E
     };
 
     error.with_span(span)
+}
+
+pub(crate) const NESTED_PIPELINE_HINT: &str = "a function that isn't a transform was applied to a relation; a pipeline inside a transform argument requires parentheses, e.g. `filter (x | in 5..10)`";
+
+/// Whether a resolved expression is a function applied to a relation that
+/// produces a non-relational value, as `in 5..10` does in
+/// `from t | filter x | in 5..10`.
+pub(crate) fn applies_function_to_relation(expr: &pl::Expr) -> bool {
+    match &expr.kind {
+        pl::ExprKind::RqOperator { args, .. } => args
+            .iter()
+            .any(|arg| arg.lineage.is_some() || applies_function_to_relation(arg)),
+        _ => false,
+    }
 }
 
 /// Convert a resolved expression at path `main_path` relative to `root_mod`
@@ -66,7 +98,7 @@ pub fn lower_to_ir(
     log::debug!("lookup for main pipeline in {main_path:?}");
     let (_, main_ident) = root_mod
         .find_main_rel(main_path)
-        .map_err(|(_hint, span)| missing_main_error(&root_mod, span))?;
+        .map_err(|(_hint, span)| missing_main_error(&root_mod, main_path, span))?;
 
     // find & validate query def
     let def = root_mod.find_query_def(&main_ident);
@@ -484,9 +516,12 @@ impl Lowerer {
         // create instance columns from table columns
         let table = self.table_buffer.iter().find(|t| t.id == tid).unwrap();
 
+        // deduplicate named columns and wildcards, but keep every unnamed
+        // column: each is a distinct value, not a repeat of the previous one
+        let mut seen = HashSet::new();
         let columns = (table.relation.columns.iter())
+            .filter(|col| matches!(col, RelationColumn::Single(None)) || seen.insert(*col))
             .cloned()
-            .unique()
             .map(|col| (col, self.cid.gen()))
             .collect_vec();
 
@@ -506,6 +541,19 @@ impl Lowerer {
             columns,
             prefer_cte: true,
         }
+    }
+
+    /// Whether `name` is a table that the current pipeline reads from or
+    /// joins. In SQL such a name refers to the whole row (Postgres reads it as
+    /// a composite value), so it is written by name rather than rejected.
+    fn is_pipeline_input(&self, name: &str) -> bool {
+        self.pipeline.iter().any(|t| match t {
+            Transform::From(table_ref)
+            | Transform::Join {
+                with: table_ref, ..
+            } => table_ref.name.as_deref() == Some(name),
+            _ => false,
+        })
     }
 
     fn lower_relation(&mut self, expr: pl::Expr) -> Result<rq::Relation> {
@@ -778,30 +826,33 @@ impl Lowerer {
 
         let mut res = HashSet::new();
         for e in fields {
-            if e.target_id.is_none() {
-                continue;
-            }
-
-            let id = e.target_id.unwrap();
-            match e.kind {
-                pl::ExprKind::Ident(_) if e.ty.as_ref().is_some_and(|x| x.kind.is_tuple()) => {
+            // The resolver sets `target_id` only on identifiers, so any other
+            // expression (`a + 1`, a literal, ...) can't name a column to exclude.
+            match (&e.kind, e.target_id) {
+                (pl::ExprKind::Ident(_), Some(_))
+                    if e.ty.as_ref().is_some_and(|x| x.kind.is_tuple()) =>
+                {
                     res.extend(self.find_selected_all(e, None).with_span(except.span)?);
                 }
-                pl::ExprKind::Ident(ident) => {
+                (pl::ExprKind::Ident(ident), Some(id)) => {
                     res.insert(
                         self.lookup_cid(id, Some(&ident.name))
                             .with_span(except.span)?,
                     );
                 }
-                pl::ExprKind::All { within, except } => {
-                    res.extend(self.find_selected_all(*within, Some(*except))?)
+                // A relation name (`!{u}`) or a nested tuple (`!{ {a, b} }`).
+                (pl::ExprKind::Tuple(_), _) => {
+                    res.extend(self.find_except_ids(e)?);
+                }
+                // A nested complement (`!{!{a}}`).
+                (pl::ExprKind::All { within, except }, _) => {
+                    res.extend(self.find_selected_all(*within.clone(), Some(*except.clone()))?);
                 }
                 _ => {
-                    return Err(Error::new(Reason::Expected {
-                        who: None,
-                        expected: "an identifier".to_string(),
-                        found: write_pl(e),
-                    }));
+                    return Err(
+                        Error::new_simple("columns to exclude must be referenced by name")
+                            .with_span(e.span),
+                    );
                 }
             }
         }
@@ -899,6 +950,10 @@ impl Lowerer {
                     let cid = self.lookup_cid(id, Some(&ident.name)).with_span(span)?;
 
                     rq::ExprKind::ColumnRef(cid)
+                } else if expr.ty.as_ref().is_some_and(|x| x.is_relation())
+                    && !self.is_pipeline_input(&ident.name)
+                {
+                    return Err(table_variable_as_scalar(span));
                 } else {
                     // fallback: unresolved ident
                     // Let's hope that the database engine can resolve it.
@@ -950,11 +1005,7 @@ impl Lowerer {
                 // Check for relation types used as operator arguments
                 for arg in &args {
                     if arg.ty.as_ref().is_some_and(|x| x.is_relation()) {
-                        return Err(Error::new_simple(
-                            "table variable cannot be used as a scalar value",
-                        )
-                        .push_hint("use a join instead, or inline the subquery")
-                        .with_span(arg.span));
+                        return Err(table_variable_as_scalar(arg.span));
                     }
                 }
 
@@ -1008,6 +1059,22 @@ impl Lowerer {
             .map(|i| {
                 Ok(match i {
                     InterpolateItem::String(s) => InterpolateItem::String(s),
+                    // A table variable interpolated into an s-string is
+                    // written as its name, for the database to resolve.
+                    InterpolateItem::Expr { expr, .. }
+                        if expr.kind.is_ident()
+                            && expr.target_id.is_none()
+                            && expr.ty.as_ref().is_some_and(|x| x.is_relation()) =>
+                    {
+                        let name = expr.kind.into_ident().unwrap().name;
+                        InterpolateItem::Expr {
+                            expr: Box::new(rq::Expr {
+                                kind: rq::ExprKind::SString(vec![InterpolateItem::String(name)]),
+                                span: expr.span,
+                            }),
+                            format: None,
+                        }
+                    }
                     InterpolateItem::Expr { expr, .. } => InterpolateItem::Expr {
                         expr: Box::new(self.lower_expr(*expr)?),
                         format: None,
@@ -1145,6 +1212,12 @@ fn str_lit(string: String) -> rq::Expr {
         kind: rq::ExprKind::Literal(Literal::String(string)),
         span: None,
     }
+}
+
+fn table_variable_as_scalar(span: Option<Span>) -> Error {
+    Error::new_simple("table variable cannot be used as a scalar value")
+        .push_hint("use a join instead, or inline the subquery")
+        .with_span(span)
 }
 
 fn validate_take_range(range: &Range<rq::Expr>, span: Option<Span>) -> Result<()> {
@@ -1305,5 +1378,19 @@ where
         }
 
         e.with_span(get_span())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    #[test]
+    fn test_missing_main_path_ignores_default_main() {
+        // `main` produces a value, but the requested main path `bar` doesn't
+        // exist, so the error shouldn't blame `main`
+        let pl = crate::prql_to_pl("let main = (from e | filter a | in 5..10)").unwrap();
+        let err = crate::pl_to_rq_tree(pl, &["bar".to_string()], &[]).unwrap_err();
+        assert_snapshot!(err.inner[0].reason, @"PRQL queries must begin with 'from'");
     }
 }

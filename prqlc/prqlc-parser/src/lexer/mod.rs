@@ -241,9 +241,11 @@ fn keyword<'a>() -> impl Parser<'a, ParserInput<'a>, TokenKind, ParserError<'a>>
 fn param<'a>() -> impl Parser<'a, ParserInput<'a>, TokenKind, ParserError<'a>> {
     just('$')
         .ignore_then(
+            // A name must follow the `$`
             any()
                 .filter(|c: &char| c.is_alphanumeric() || *c == '_' || *c == '.')
                 .repeated()
+                .at_least(1)
                 .to_slice()
                 .map(|s: &str| s.to_string()),
         )
@@ -445,7 +447,6 @@ pub fn literal<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a
 fn parse_number_with_base<'a>(
     prefix: &'static str,
     base: u32,
-    max_digits: usize,
     valid_digit: impl Fn(&char) -> bool + 'a,
 ) -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
     just(prefix)
@@ -455,26 +456,30 @@ fn parse_number_with_base<'a>(
                 .filter(valid_digit)
                 .repeated()
                 .at_least(1)
-                .at_most(max_digits)
                 .to_slice()
-                .map(move |digits: &str| {
+                // A value that doesn't fit in an i64 is an error rather than
+                // a silently different number.
+                .validate(move |digits: &str, extra, emitter| {
                     i64::from_str_radix(digits, base)
                         .map(Literal::Integer)
-                        .unwrap_or(Literal::Integer(0))
+                        .unwrap_or_else(|_| {
+                            emitter.emit(Simple::new(None, extra.span()));
+                            Literal::Integer(0)
+                        })
                 }),
         )
 }
 
 fn binary_number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
-    parse_number_with_base("0b", 2, 32, |c| *c == '0' || *c == '1')
+    parse_number_with_base("0b", 2, |c| *c == '0' || *c == '1')
 }
 
 fn hexadecimal_number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
-    parse_number_with_base("0x", 16, 12, |c| c.is_ascii_hexdigit())
+    parse_number_with_base("0x", 16, |c| c.is_ascii_hexdigit())
 }
 
 fn octal_number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
-    parse_number_with_base("0o", 8, 12, |c| ('0'..='7').contains(c))
+    parse_number_with_base("0o", 8, |c| ('0'..='7').contains(c))
 }
 
 fn number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
@@ -525,21 +530,31 @@ fn number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
     integer
         .then(optional_component(frac, |f| f))
         .then(optional_component(exp, |e| e))
-        .map(|((int_part, frac_part), exp_part)| {
+        // A number that only fits as a float that overflows to infinity is an
+        // error rather than a value that compiles to invalid SQL.
+        .validate(|((int_part, frac_part), exp_part), extra, emitter| {
             // Construct the number string and remove underscores
             let num_str = format!("{}{}{}", int_part, frac_part, exp_part)
                 .chars()
                 .filter(|&c| c != '_')
                 .collect::<String>();
 
-            // Try to parse as integer first, then as float
-            if let Ok(i) = num_str.parse::<i64>() {
-                Literal::Integer(i)
-            } else if let Ok(f) = num_str.parse::<f64>() {
-                Literal::Float(f)
-            } else {
-                Literal::Integer(0) // Fallback
-            }
+            // Try to parse as integer first, then as a finite float
+            let literal = num_str
+                .parse::<i64>()
+                .map(Literal::Integer)
+                .ok()
+                .or_else(|| {
+                    num_str
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|f| f.is_finite())
+                        .map(Literal::Float)
+                });
+            literal.unwrap_or_else(|| {
+                emitter.emit(Simple::new(None, extra.span()));
+                Literal::Integer(0)
+            })
         })
 }
 
@@ -607,10 +622,17 @@ fn value_and_unit<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError
     ));
 
     // Parse the integer value followed by a unit
-    parse_integer().then(unit).then_ignore(end_expr()).map(
-        |(number_str, unit_str): (&str, &str)| {
-            // Parse the number (removing underscores), defaulting to 1 if parsing fails
-            let n = number_str.replace('_', "").parse::<i64>().unwrap_or(1);
+    parse_integer().then(unit).then_ignore(end_expr()).validate(
+        |(number_str, unit_str): (&str, &str), extra, emitter| {
+            // Parse the number (removing underscores). One too large for an
+            // i64 is an error rather than a silently different interval.
+            let n = number_str
+                .replace('_', "")
+                .parse::<i64>()
+                .unwrap_or_else(|_| {
+                    emitter.emit(Simple::new(None, extra.span()));
+                    0
+                });
             Literal::ValueAndUnit(ValueAndUnit {
                 n,
                 unit: unit_str.to_string(),
