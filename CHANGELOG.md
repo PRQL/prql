@@ -29,6 +29,8 @@
 
 **Fixes**:
 
+- Columns excluded with `select !{...}` stay excluded after a later `select` or
+  `group`, rather than coming back in the star. (@jayspyroyale, #6678)
 - Selecting from a relation that joins two tables no longer repeats its wildcard
   as `SELECT *, *`. (@jayspyroyale, #6680)
 - A `case` inside an aggregate that is part of a larger expression, such as
@@ -72,6 +74,12 @@
   successfully without formatting anything. `lex`, `debug annotate` and
   `experimental highlight` report the same rather than claiming to have found
   multiple sources. (@prql-bot, #6587)
+- An interval too large for a 64-bit integer, such as
+  `99999999999999999999days`, and a number that overflows a float, such as
+  `1e400`, are now errors. They previously compiled to `INTERVAL 1 DAY` and
+  `inf`. (@prql-bot, #6595)
+- `prqlc watch` keeps a Jinja interpolation intact when digits directly follow
+  it. (@prql-bot, #6567)
 - `prqlc compile` on a directory with more than one root-level file starting
   with an uppercase letter reports the candidates as an error. It previously
   picked one of them at random as the root module. Files inside an uppercase
@@ -128,6 +136,11 @@
   parse. (@prql-bot, #6539)
 - A `$` with no parameter name after it, as in `filter id == $`, is now a lexer
   error rather than compiling to invalid SQL. (@prql-bot, #6536)
+- A table variable that isn't joined into the relation, used as a value in
+  `derive`, `select`, `group`, `sort` or a `case` branch, reports
+  `table variable cannot be used as a scalar value`, as it already did as an
+  operator argument. `derive x = t` previously compiled to the bare name `t`.
+  (@prql-bot, #6525)
 - Joining a pipeline that selects two or more unnamed expressions references its
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the
@@ -371,6 +384,9 @@
   hit, so a failure that produces no compiler diagnostic — an unwritable `.sql`
   output path, say — left the watcher running silently and writing nothing.
   (@prql-bot, #6313)
+- Allow a derived column to share its name with the source relation (e.g.
+  `from sales.sales | derive {sales = ...}`), which previously failed to resolve
+  the remaining columns. (@lukapeschke, #6020)
 
 - `prqlc debug annotate` no longer prints a blank line after each line that
   follows the last annotated line, such as trailing comments. (@prql-bot, #6477)
