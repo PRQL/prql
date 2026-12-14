@@ -136,6 +136,8 @@
 - `prqlc fmt` keeps the parentheses around an aliased parameter default, such as
   `func x y:(a = 1) -> x + y`. Dropping them produced output that failed to
   parse. (@prql-bot, #6539)
+- A `$` with no parameter name after it, as in `filter id == $`, is now a lexer
+  error rather than compiling to invalid SQL. (@prql-bot, #6536)
 - A table variable that isn't joined into the relation, used as a value in
   `derive`, `select`, `group`, `sort` or a `case` branch, reports
   `table variable cannot be used as a scalar value`, as it already did as an
@@ -396,6 +398,9 @@
 
 **Documentation**:
 
+- The book's parameters page states which characters a parameter name can
+  contain, rather than calling it an arbitrary alphanumeric string. (@prql-bot,
+  #6536)
 - The book documents the `.*` wildcard: `rel.*` selects all of a relation's
   columns, and `this.*` all columns of the current relation, including ones
   computed earlier in the pipeline. The tutorial's `select` section links to it.
