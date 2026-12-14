@@ -6993,6 +6993,37 @@ fn test_aggregate_of_cast() {
 }
 
 #[test]
+fn test_aggregate_of_case_in_expression() {
+    // https://github.com/PRQL/prql/issues/5175 — a case inside an aggregate
+    // that is part of a larger expression stays in the grouped SELECT.
+    assert_snapshot!(compile(
+        r###"
+    from t
+    group {g} (aggregate {
+      n = (sum (case [x < 10 => 1, true => 0])) * 100 / (count this)
+    })
+        "###,
+    )
+    .unwrap(), @"
+    SELECT
+      g,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN x < 10 THEN 1
+            ELSE 0
+          END
+        ),
+        0
+      ) * 100 / COUNT(*) AS n
+    FROM
+      t
+    GROUP BY
+      g
+    ");
+}
+
+#[test]
 fn test_table_declarations() {
     assert_snapshot!(compile(
         r###"
