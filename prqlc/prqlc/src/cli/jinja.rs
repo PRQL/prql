@@ -108,79 +108,18 @@ pub fn post_process(source: &str, context: JinjaContext) -> String {
         res += "\n";
     }
 
-    // An anchor compiles as an identifier, so a target that always quotes
-    // identifiers (Snowflake, Oracle) wraps it in quotes. An interpolation
-    // stands for SQL rather than for a name, so a quoted identifier whose
-    // entire contents are one anchor is replaced along with its quotes. Each
-    // quoted token (string literal or identifier, including escaped quotes
-    // such as `''` or `""`) is matched whole before that check, so a quote
-    // character inside one can't pair with a quote outside it, and a token
-    // that merely starts with an anchor (`"_jinja_0_""x"`) keeps its quotes.
-    // Anchors within any other quoted token are replaced in place.
-    // A PostgreSQL dollar-quoted literal (`$$…$$`, `$tag$…$tag$`) is matched
-    // by its opening tag and runs to the matching closing tag; the regex
-    // crate has no backreferences, so that end is found below. Its tag
-    // follows the rules of an unquoted identifier without `$`, where any
-    // non-ASCII character counts as a letter. A PostgreSQL escape string
-    // (`E'…'`) also takes backslash escapes such as `\'`.
-    let anchor = format!(r"{ANCHOR_PREFIX}\d+{ANCHOR_SUFFIX}");
-    let tag_start = r"[A-Za-z_\x{80}-\x{10FFFF}]";
-    let tag_char = r"[A-Za-z0-9_\x{80}-\x{10FFFF}]";
-    let re = Regex::new(&format!(
-        r#"\b[Ee]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\$(?:{tag_start}{tag_char}*)?\$|{anchor}"#
-    ))
-    .unwrap();
-    let bare_anchor = Regex::new(&anchor).unwrap();
-    let exact_anchor = Regex::new(&format!("^{anchor}$")).unwrap();
-    let substitute = |anchor_id: &str| context.anchor_map.get(anchor_id).copied();
+    let re = Regex::new(&format!(r"{ANCHOR_PREFIX}\d+{ANCHOR_SUFFIX}")).unwrap();
 
     let mut last_index = 0;
-    while let Some(token) = re.find_at(source, last_index) {
-        res += &source[last_index..token.start()];
-        let mut end = token.end();
+    for cap in re.captures_iter(source) {
+        let cap = cap.get(0).unwrap();
+        let index = cap.start();
+        let anchor_id = cap.as_str();
 
-        // `$` can also continue an unquoted identifier (`a$b$`), where it
-        // doesn't open a dollar quote.
-        if token.as_str().starts_with('$')
-            && source[..token.start()]
-                .chars()
-                .next_back()
-                .is_some_and(|c| {
-                    c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii()
-                })
-        {
-            res += "$";
-            last_index = token.start() + 1;
-            continue;
-        }
+        res += &source[last_index..index];
+        res += context.anchor_map.get(anchor_id).unwrap_or(&anchor_id);
 
-        // The text an identifier's quotes enclose, or the token itself when bare.
-        let contents = match token.as_str().as_bytes()[0] {
-            b'"' | b'`' => Some(&token.as_str()[1..token.len() - 1]),
-            b'$' => {
-                // An unclosed dollar quote runs to the end of the source.
-                end = source[end..]
-                    .find(token.as_str())
-                    .map_or(source.len(), |i| end + i + token.len());
-                None
-            }
-            b'\'' => None,
-            _ => Some(token.as_str()),
-        };
-        let text = &source[token.start()..end];
-        match contents
-            .filter(|c| exact_anchor.is_match(c))
-            .and_then(substitute)
-        {
-            Some(value) => res += value,
-            None => {
-                res += &bare_anchor.replace_all(text, |c: &regex::Captures| {
-                    substitute(&c[0]).unwrap_or(&c[0]).to_string()
-                })
-            }
-        }
-
-        last_index = end;
+        last_index = index + anchor_id.len();
     }
     res += &source[last_index..];
 
@@ -282,143 +221,6 @@ mod test {
         FROM
           {{ ref('orders') }}2024
         ");
-    }
-
-    #[test]
-    fn test_interpolation_not_quoted_on_always_quoting_target() {
-        assert_snapshot!(compile_with_jinja(
-            "prql target:sql.snowflake\nfrom {{ ref('orders') }}\nfilter amount > {{ var('min') }}"
-        ), @r#"
-        SELECT
-          *
-        FROM
-          {{ ref('orders') }}
-        WHERE
-          "amount" > {{ var('min') }}
-        "#);
-        assert_snapshot!(compile_with_jinja(
-            "prql target:sql.oracle\nfrom {{ ref('orders') }}"
-        ), @"
-        SELECT
-          *
-        FROM
-          {{ ref('orders') }}
-        ");
-    }
-
-    #[test]
-    fn test_double_quotes_in_string_literal_kept() {
-        assert_snapshot!(compile_with_jinja(
-            r#"prql target:sql.snowflake
-from orders
-filter name == "\"{{ var('n') }}\" it's""#
-        ), @r#"
-        SELECT
-          *
-        FROM
-          "orders"
-        WHERE
-          "name" = '"{{ var('n') }}" it''s'
-        "#);
-    }
-
-    #[test]
-    fn test_apostrophe_in_quoted_identifier() {
-        assert_snapshot!(compile_with_jinja(
-            r#"prql target:sql.snowflake
-from {{ ref('orders') }}
-select {`it's`, amount}
-filter amount != 'x'"#
-        ), @r#"
-        SELECT
-          "it's",
-          "amount"
-        FROM
-          {{ ref('orders') }}
-        WHERE
-          "amount" <> 'x'
-        "#);
-    }
-
-    #[test]
-    fn test_interpolation_joined_to_text_in_quoted_identifier() {
-        assert_snapshot!(compile_with_jinja(
-            "prql target:sql.snowflake\nfrom {{ ref('orders') }}2024"
-        ), @r#"
-        SELECT
-          *
-        FROM
-          "{{ ref('orders') }}2024"
-        "#);
-    }
-
-    #[test]
-    fn test_interpolation_in_string_literal_keeps_quotes() {
-        assert_snapshot!(compile_with_jinja(
-            "prql target:sql.snowflake\nfrom orders\nfilter name == '{{ var(\"n\") }}'"
-        ), @r#"
-        SELECT
-          *
-        FROM
-          "orders"
-        WHERE
-          "name" = '{{ var("n") }}'
-        "#);
-    }
-
-    #[test]
-    fn test_anchor_prefix_of_quoted_identifier() {
-        // `"_jinja_0_""suffix"` is one identifier containing an escaped quote;
-        // its quotes enclose more than the anchor, so they stay.
-        let src = r#"SELECT "_jinja_0_""suffix", `_jinja_0_``x`, "_jinja_0_" FROM t"#;
-        let mut ctx = super::JinjaContext::default();
-        ctx.anchor_map
-            .insert("_jinja_0_".to_string(), r#"{{ var("name") }}"#);
-        assert_snapshot!(post_process(src, ctx), @r#"SELECT "{{ var("name") }}""suffix", `{{ var("name") }}``x`, {{ var("name") }} FROM t"#);
-    }
-
-    #[test]
-    fn test_interpolation_in_brackets_keeps_brackets() {
-        // No target quotes identifiers with `[…]`, so brackets around an
-        // anchor come from SQL such as an s-string index, and stay.
-        let (prql, ctx) =
-            pre_process("prql target:sql.duckdb\nfrom t\nselect {x = s\"arr[{{ var('i') }}]\"}")
-                .unwrap();
-        let opts = prqlc::Options::default().no_signature().no_format();
-        let sql = prqlc::compile(&prql, &opts).unwrap();
-        assert_snapshot!(post_process(&sql, ctx), @"SELECT arr[{{ var('i') }}] AS x FROM t");
-    }
-
-    #[test]
-    fn test_double_quotes_in_dollar_quoted_literal_kept() {
-        let (prql, ctx) = pre_process(
-            "prql target:sql.postgres\nfrom t\nselect {x = s'$$\"{{ var(\"name\") }}\"$$', y = s'$q$ \"a\" $q$', z = {{ var('z') }}}",
-        )
-        .unwrap();
-        let opts = prqlc::Options::default().no_signature().no_format();
-        let sql = prqlc::compile(&prql, &opts).unwrap();
-        assert_snapshot!(post_process(&sql, ctx), @r#"SELECT $$"{{ var("name") }}"$$ AS x, $q$ "a" $q$ AS y, {{ var('z') }} AS z FROM t"#);
-    }
-
-    #[test]
-    fn test_postgres_escape_string_and_non_ascii_dollar_tag_kept() {
-        // `E'…'` takes backslash escapes, so `\'` doesn't end it, and a dollar
-        // tag can hold any letter, including non-ASCII ones such as `é`.
-        let src = r#"SELECT E'it\'s "_jinja_0_"' AS x, e'\\' AS y, $é$"_jinja_0_"$é$ AS z, "_jinja_0_" FROM t"#;
-        let mut ctx = super::JinjaContext::default();
-        ctx.anchor_map
-            .insert("_jinja_0_".to_string(), "{{ var('name') }}");
-        assert_snapshot!(post_process(src, ctx), @r#"SELECT E'it\'s "{{ var('name') }}"' AS x, e'\\' AS y, $é$"{{ var('name') }}"$é$ AS z, {{ var('name') }} FROM t"#);
-    }
-
-    #[test]
-    fn test_dollar_inside_identifier_is_not_a_dollar_quote() {
-        // PostgreSQL identifiers can contain `$`, so `a$b$` isn't a dollar quote.
-        let src = r#"SELECT a$b$, "_jinja_0_" FROM t"#;
-        let mut ctx = super::JinjaContext::default();
-        ctx.anchor_map
-            .insert("_jinja_0_".to_string(), "{{ var('name') }}");
-        assert_snapshot!(post_process(src, ctx), @"SELECT a$b$, {{ var('name') }} FROM t");
     }
 
     #[test]
