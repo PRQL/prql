@@ -1169,3 +1169,48 @@ fn test_non_transform_applied_to_relation() {
     ───╯
     ");
 }
+
+#[test]
+fn test_recursive_function() {
+    // https://github.com/PRQL/prql/issues/3160
+    assert_snapshot!(compile(r###"
+    let f = x -> f x
+    from a
+    select { f 1 }
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:18 ]
+       │
+     2 │     let f = x -> f x
+       │                  ─┬─
+       │                   ╰─── function `f` is nested too deeply; recursive functions are not supported
+    ───╯
+    ");
+
+    assert_snapshot!(compile(r###"
+    let is_even = x -> is_odd (x - 1)
+    let is_odd = x -> is_even (x - 1)
+    from a
+    select { is_even 4 }
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:23 ]
+       │
+     3 │     let is_odd = x -> is_even (x - 1)
+       │                       ───────┬───────
+       │                              ╰───────── function `is_even` is nested too deeply; recursive functions are not supported
+    ───╯
+    ");
+}
+
+#[test]
+fn test_deeply_nested_functions() {
+    // Functions that call each other without recursing still compile.
+    let mut prql = "let f0 = x -> x + 1\n".to_string();
+    for i in 1..20 {
+        prql += &format!("let f{i} = x -> f{} x\n", i - 1);
+    }
+    prql += "from a\nselect { y = f19 b }\n";
+
+    assert!(compile(&prql).unwrap().contains("b + 1 AS y"));
+}

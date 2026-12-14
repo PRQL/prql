@@ -13,6 +13,10 @@ use crate::semantic::{write_pl, NS_PARAM, NS_THAT, NS_THIS};
 use crate::Result;
 use crate::{Error, Reason, Span, WithErrorInfo};
 
+/// Limit on function bodies materialized inside one another. Real queries stay
+/// far below it; a recursive function would otherwise never stop expanding.
+const MAX_MATERIALIZE_DEPTH: usize = 32;
+
 impl Resolver<'_> {
     pub fn fold_function(&mut self, closure: Box<Func>, span: Option<Span>) -> Result<Expr> {
         let closure = self.fold_function_types(closure)?;
@@ -92,7 +96,17 @@ impl Resolver<'_> {
             }
         } else {
             // base case: materialize
-            self.materialize_function(closure)?
+            if self.materialize_depth >= MAX_MATERIALIZE_DEPTH {
+                return Err(Error::new_simple(format!(
+                    "function `{}` is nested too deeply; recursive functions are not supported",
+                    closure.as_debug_name()
+                ))
+                .with_span(span));
+            }
+            self.materialize_depth += 1;
+            let res = self.materialize_function(closure);
+            self.materialize_depth -= 1;
+            res?
         };
 
         // pop the env

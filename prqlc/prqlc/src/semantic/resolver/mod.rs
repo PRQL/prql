@@ -41,6 +41,11 @@ pub struct Resolver<'a> {
     /// first error aborts the whole resolve and drops the resolver.
     in_flight_tuple_aliases: Vec<Vec<String>>,
 
+    /// How many function bodies are being materialized inside one another.
+    /// Bounded, so a recursive function reports an error instead of
+    /// overflowing the stack.
+    materialize_depth: usize,
+
     pub id: IdGenerator<usize>,
 }
 
@@ -53,6 +58,7 @@ impl Resolver<'_> {
             in_func_call_name: false,
             in_pipeline_step: false,
             in_flight_tuple_aliases: Vec::new(),
+            materialize_depth: 0,
             id: IdGenerator::new(),
         }
     }
