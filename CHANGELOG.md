@@ -121,8 +121,7 @@
   `func x y:(a = 1) -> x + y`. Dropping them produced output that failed to
   parse. (@prql-bot, #6539)
 - A `$` with no parameter name after it, as in `filter id == $`, is now a lexer
-  error rather than compiling to invalid SQL; a name starting with `.`, as in
-  `$.a`, is rejected too. (@prql-bot, #6536)
+  error rather than compiling to invalid SQL. (@prql-bot, #6536)
 - Joining a pipeline that selects two or more unnamed expressions references its
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the

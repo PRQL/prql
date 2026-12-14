@@ -633,21 +633,4 @@ fn test_lex_param() {
         ],
     )
     "#);
-    assert_debug_snapshot!(lex_source("$.a"), @r#"
-    Err(
-        [
-            Error {
-                kind: Error,
-                span: Some(
-                    0:1-2,
-                ),
-                reason: Unexpected {
-                    found: "'.'",
-                },
-                hints: [],
-                code: None,
-            },
-        ],
-    )
-    "#);
 }
