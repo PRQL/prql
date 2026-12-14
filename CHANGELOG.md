@@ -378,6 +378,10 @@
 
 **Documentation**:
 
+- The book documents the `.*` wildcard: `rel.*` selects all of a relation's
+  columns, and `this.*` all columns of the current relation, including ones
+  computed earlier in the pipeline. The tutorial's `select` section links to it.
+  (@kevinhongzl, #6475)
 - The literals reference page lists `@2022-12-31T16:54+02:00` and
   `@2022-12-31T16:54+0200`, not `@2022-12-31T16:54+02`, as timestamps in UTC+2,
   since a timezone offset must include minutes, and lists `@16:54+02:00` as a
