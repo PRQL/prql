@@ -29,6 +29,9 @@
 
 **Fixes**:
 
+- `loop` compiles to Oracle's recursive subquery factoring on the `sql.oracle`
+  target: no `RECURSIVE` keyword, and the recursive CTE lists its columns.
+  (@calin2k, #6451)
 - Relation literals select `FROM DUAL` on the `sql.oracle` target, since Oracle
   requires a `FROM` clause before 23ai. (@calin2k, #6450)
 - On the `sql.oracle` target, `math.pi`, `math.log10`, `math.log`,
