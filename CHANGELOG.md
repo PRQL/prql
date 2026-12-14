@@ -29,6 +29,11 @@
 
 **Fixes**:
 
+- On the `sql.oracle` target, `math.pi`, `math.log10`, `math.log`,
+  `math.degrees`, `math.radians`, `math.pow`, `%`, `text.length`,
+  `text.extract`, `text.starts_with`, `text.ends_with`, `~=` and `concat_array`
+  compile to functions Oracle has: `ACOS(-1)`, `LOG`, `POWER`, `MOD`, `LENGTH`,
+  `SUBSTR`, `||`, `REGEXP_LIKE` and `LISTAGG`. (@calin2k, #6449)
 - `prqlc watch` no longer wraps a Jinja interpolation in identifier quotes on
   Snowflake and Oracle. (@prql-bot, #6689)
 - Columns excluded with `select !{...}` stay excluded after a later `select` or
