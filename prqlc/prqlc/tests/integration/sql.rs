@@ -5360,6 +5360,60 @@ fn test_exclude_columns_kept_by_select() {
 }
 
 #[test]
+fn test_exclude_columns_kept_after_derive_with_same_name() {
+    // https://github.com/PRQL/prql/issues/6688
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a}
+    derive {a = b + 1}
+    select !{c}
+    "#).unwrap(),
+        @"
+    SELECT
+      * EXCLUDE (a, c),
+      b + 1 AS a
+    FROM
+      foo
+    ");
+
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a}
+    derive {a = b + 1}
+    group {c} (take 1)
+    "#).unwrap(),
+        @"
+    SELECT DISTINCT
+      ON (c) * EXCLUDE (a),
+      b + 1 AS a
+    FROM
+      foo
+    ");
+}
+
+#[test]
+fn test_exclude_columns_keep_group_key() {
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a}
+    group {c} (sort {-d} | take 1)
+    select !{b}
+    "#).unwrap(),
+        @"
+    SELECT DISTINCT
+      ON (c) * EXCLUDE (a, b)
+    FROM
+      foo
+    ORDER BY
+      c,
+      d DESC
+    ");
+}
+
+#[test]
 fn test_custom_transforms() {
     assert_snapshot!(compile(r#"
     let my_transform = (
