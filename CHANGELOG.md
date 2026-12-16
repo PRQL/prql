@@ -11,6 +11,13 @@
   previously discarded a sibling `b.prql`. This is a small breaking change —
   programs that relied on the last declaration winning now fail to compile.
   (@prql-bot, #6150)
+- Binary, hex and octal literals accept `_` between digits, as decimal literals
+  do: `0b1111_0000` previously failed to compile with `Unknown name _0000`.
+  Number literals of every kind now require each `_` to sit between two digits,
+  as in Python and JavaScript, so `0xff_`, `1__000`, `1_` and `1_.5` are lexer
+  errors. This is a small breaking change — decimal literals like these
+  previously compiled with the underscores ignored, and now fail to compile.
+  (@prql-bot, #6520)
 - Move all standard types into a dedicated `std.types` submodule in order to
   disambiguate between `type text` - `module text` and `type date` -
   `module date`. (@kgutwin, #6155)
