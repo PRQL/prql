@@ -140,7 +140,10 @@
   parse. (@prql-bot, #6539)
 - Binary, hex and octal literals accept `_` between digits, as decimal literals
   do: `0b1111_0000` previously failed to compile with `Unknown name _0000`.
-  (@prql-bot, #6520)
+  Number literals of every kind now require each `_` to sit between two digits,
+  as in Python and JavaScript, so `0xff_`, `1__000`, `1_` and `1_.5` are lexer
+  errors. Decimal literals like these previously compiled with the underscores
+  ignored. (@prql-bot, #6520)
 - A `$` with no parameter name after it, as in `filter id == $`, is now a lexer
   error rather than compiling to invalid SQL. (@prql-bot, #6536)
 - A table variable that isn't joined into the relation, used as a value in

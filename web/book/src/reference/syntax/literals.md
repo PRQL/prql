@@ -15,11 +15,14 @@ Character `e` denotes
 ["scientific notation"](https://en.wikipedia.org/wiki/Scientific_notation),
 where the number after `e` is the exponent in 10-base.
 
-Underscores are ignored, so they can be placed at arbitrary positions, but it is
-advised to use them as thousand separators.
+Underscores are ignored, so they can be used as digit separators, such as
+thousand separators. Each underscore has to sit between two digits: `1_000` is a
+number, while `1__000`, `1_` and `1_.5` are errors.
 
 Integers can, alternatively, be expressed using hexadecimal, octal or binary
-notation using these prefixes respectively: `0x`, `0o` or `0b`.
+notation using these prefixes respectively: `0x`, `0o` or `0b`. These follow the
+same underscore rule, and also accept one underscore straight after the prefix,
+as in `0x_dead_beef`.
 
 ```prql
 from numbers

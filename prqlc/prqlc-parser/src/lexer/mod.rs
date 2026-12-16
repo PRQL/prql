@@ -447,31 +447,40 @@ pub fn literal<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a
 fn parse_number_with_base<'a>(
     prefix: &'static str,
     base: u32,
-    valid_digit: impl Fn(&char) -> bool + Clone + 'a,
+    valid_digit: impl Fn(&char) -> bool + 'a,
 ) -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
-    just(prefix)
-        .then_ignore(just("_").or_not()) // Optional underscore after prefix
-        .ignore_then(
-            // Underscores may separate digits, as in decimal literals
-            any()
-                .filter(valid_digit.clone())
-                .then(
-                    any()
-                        .filter(move |c: &char| valid_digit(c) || *c == '_')
-                        .repeated(),
-                )
-                .to_slice()
-                // A value that doesn't fit in an i64 is an error rather than
-                // a silently different number.
-                .validate(move |digits: &str, extra, emitter| {
-                    i64::from_str_radix(&digits.replace('_', ""), base)
-                        .map(Literal::Integer)
-                        .unwrap_or_else(|_| {
-                            emitter.emit(Simple::new(None, extra.span()));
-                            Literal::Integer(0)
-                        })
-                }),
-        )
+    just(prefix).ignore_then(
+        // Digits and the underscores separating them. Underscores are
+        // matched greedily and then checked, so `0xff_` is an error rather
+        // than `0xff` followed by the identifier `_`.
+        any()
+            .filter(move |c: &char| valid_digit(c) || *c == '_')
+            .repeated()
+            .at_least(1)
+            .to_slice()
+            // A value that doesn't fit in an i64 is an error rather than
+            // a silently different number.
+            .validate(move |digits: &str, extra, emitter| {
+                // One `_` may also follow the prefix, as in `0x_ff`
+                let digits = digits.strip_prefix('_').unwrap_or(digits);
+                if digits.is_empty() || !has_valid_separators(digits) {
+                    emitter.emit(Simple::new(None, extra.span()));
+                    return Literal::Integer(0);
+                }
+                i64::from_str_radix(&digits.replace('_', ""), base)
+                    .map(Literal::Integer)
+                    .unwrap_or_else(|_| {
+                        emitter.emit(Simple::new(None, extra.span()));
+                        Literal::Integer(0)
+                    })
+            }),
+    )
+}
+
+/// Whether the `_` digit separators in `digits` each sit between two digits,
+/// as in Python and JavaScript: no leading, trailing or doubled underscore.
+fn has_valid_separators(digits: &str) -> bool {
+    !digits.starts_with('_') && !digits.ends_with('_') && !digits.contains("__")
 }
 
 fn binary_number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
@@ -502,8 +511,11 @@ fn number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
     let integer = parse_integer();
 
     // Parse fractional part
-    let fraction_digits = any()
-        .filter(|c: &char| c.is_ascii_digit())
+    // A `_` before the first digit is matched so that `1._5` is an error
+    // below, rather than `1` followed by `._5`.
+    let fraction_digits = just('_')
+        .or_not()
+        .then(any().filter(|c: &char| c.is_ascii_digit()))
         .then(
             any()
                 .filter(|c: &char| c.is_ascii_digit() || *c == '_')
@@ -537,6 +549,15 @@ fn number<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError<'a>> {
         // A number that only fits as a float that overflows to infinity is an
         // error rather than a value that compiles to invalid SQL.
         .validate(|((int_part, frac_part), exp_part), extra, emitter| {
+            // Each `_` separates two digits, on either side of the point
+            let frac_digits = frac_part.strip_prefix('.').unwrap_or_default();
+            if !has_valid_separators(int_part)
+                || !(frac_part.is_empty() || has_valid_separators(frac_digits))
+            {
+                emitter.emit(Simple::new(None, extra.span()));
+                return Literal::Integer(0);
+            }
+
             // Construct the number string and remove underscores
             let num_str = format!("{}{}{}", int_part, frac_part, exp_part)
                 .chars()
@@ -628,6 +649,9 @@ fn value_and_unit<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError
     // Parse the integer value followed by a unit
     parse_integer().then(unit).then_ignore(end_expr()).validate(
         |(number_str, unit_str): (&str, &str), extra, emitter| {
+            if !has_valid_separators(number_str) {
+                emitter.emit(Simple::new(None, extra.span()));
+            }
             // Parse the number (removing underscores). One too large for an
             // i64 is an error rather than a silently different interval.
             let n = number_str

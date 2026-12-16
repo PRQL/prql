@@ -87,6 +87,66 @@ fn numbers() {
 }
 
 #[test]
+fn digit_separators() {
+    // A `_` is accepted only between two digits, in every kind of number
+    let lexes = |input: &str| literal().parse(input).into_result().unwrap();
+    assert_eq!(lexes("1_000"), Literal::Integer(1000));
+    assert_eq!(lexes("1_000.000_5"), Literal::Float(1000.0005));
+    assert_eq!(
+        lexes("1_000days"),
+        Literal::ValueAndUnit(ValueAndUnit {
+            n: 1000,
+            unit: "days".to_string()
+        })
+    );
+    assert_eq!(lexes("0xf_f"), Literal::Integer(255));
+    // One `_` straight after a prefix is also accepted
+    assert_eq!(lexes("0x_ff"), Literal::Integer(255));
+    assert_eq!(lexes("0b_1_0"), Literal::Integer(2));
+
+    // Trailing, doubled or misplaced underscores are lexer errors rather than
+    // a number followed by an identifier
+    let rejected = [
+        "0xff_",
+        "0xf__f",
+        "0x__ff",
+        "0x_",
+        "0b1_",
+        "0o7__7",
+        "1__000",
+        "1_",
+        "1_.5",
+        "1._5",
+        "1.5_",
+        "1__000days",
+        "1_days",
+    ];
+    let found = rejected
+        .iter()
+        .map(|input| {
+            let errors = lex_source(input).unwrap_err();
+            format!("{input}: {:?}", errors[0].reason)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_snapshot!(found, @r#"
+    0xff_: Unexpected { found: "'ff_'" }
+    0xf__f: Unexpected { found: "'f__f'" }
+    0x__ff: Unexpected { found: "'__ff'" }
+    0x_: Unexpected { found: "'_'" }
+    0b1_: Unexpected { found: "'1_'" }
+    0o7__7: Unexpected { found: "'7__7'" }
+    1__000: Unexpected { found: "'1__000'" }
+    1_: Unexpected { found: "'1_'" }
+    1_.5: Unexpected { found: "'1_.5'" }
+    1._5: Unexpected { found: "'1._5'" }
+    1.5_: Unexpected { found: "'1.5_'" }
+    1__000days: Unexpected { found: "'1__000days'" }
+    1_days: Unexpected { found: "'1_days'" }
+    "#);
+}
+
+#[test]
 fn decimal_numbers_out_of_range() {
     // An interval too large for an i64, or a float that overflows to
     // infinity, is an error rather than a different value.
