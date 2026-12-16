@@ -410,6 +410,24 @@ the confidence to make changes faster, please raise an issue.
 
 ---
 
+## Minimum supported Rust version
+
+The MSRV tracks the `rustc` shipped in
+[Debian stable](https://packages.debian.org/stable/rustc). We raise it only once
+a Debian stable release ships a newer `rustc`, so PRQL keeps building from
+distribution packages.
+
+The MSRV is set in two places that must match:
+
+- `rust-version` in the workspace `Cargo.toml`;
+- `metadata.msrv` in `prqlc/prqlc/Cargo.toml`, which the nightly `test-msrv` job
+  in `.github/workflows/tests.yaml` checks with `cargo msrv verify`.
+
+`rust-toolchain.toml` is separate: it sets the default toolchain for development
+and CI, and the `update-rust-toolchain` job bumps it independently of the MSRV.
+
+---
+
 ## Website
 
 The website is published together with the book and the playground, from a
