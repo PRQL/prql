@@ -805,9 +805,10 @@ jobs:
     needs: rules
     if: ${{ needs.rules.outputs.nightly-upstream == 'true' }}
     # Note that this doesn't change the minimum supported version, only the
-    # default toolchain to run on. The minimum is defined by Cargo.toml's
-    # metadata.msrv and is updated manually based on when build environments
-    # such as debian & winget are updated.
+    # default toolchain to run on. The MSRV is set by `rust-version` in the
+    # workspace Cargo.toml and `metadata.msrv` in prqlc/prqlc/Cargo.toml, and is
+    # raised manually; for the policy, see "Minimum supported Rust version" in
+    # web/book/src/project/contributing/development.md.
     #
     # `TEND_BOT_TOKEN` lives in the `tend` environment, which admits only
     # `main`; `nightly-upstream` is schedule-only, so the ref is always `main`.
