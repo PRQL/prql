@@ -144,11 +144,11 @@ workflow regens don't need one. See
 `web/book/src/project/contributing/development.md` under **Contribution workflow
 › Commits**.
 
-A change that makes a query which compiled before fail to compile, or compile
-differently, is breaking even when it fixes a bug. File it under the heading for
-the area it changes (**Language** for the language), never **Fixes**, and mark
-it breaking in the entry: a leading `_Breaking_:`, or a closing "This is a small
-breaking change — …" sentence naming what no longer compiles.
+A change that makes a query which compiled before fail to compile is breaking
+even when it fixes a bug. File it under the heading for the area it changes
+(**Language** for the language), never **Fixes**, and mark it breaking in the
+entry: a leading `_Breaking_:`, or a closing "This is a small breaking change —
+…" sentence naming what no longer compiles.
 
 Documentation counts as user-facing when it documents how to use PRQL: the
 book's tutorial, reference, bindings and integrations pages, the bindings'
