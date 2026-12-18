@@ -144,7 +144,6 @@ jobs:
           # Intel macOS build
           - os: macos-15-intel
             target: x86_64-apple-darwin
-            features: default,test-dbs
     permissions:
       contents: write
     steps:
