@@ -551,6 +551,10 @@
 
 **Integrations**:
 
+- The lezer grammar in `grammars/prql-lezer/` now parses the exponent forms the
+  compiler accepts: an uppercase `E`, and a sign on a decimal's exponent.
+  `1.5e-3` previously parsed as `1.5` minus an identifier `e`, and `1E5` as `1`
+  followed by an identifier `E5`. (@prql-bot, #6700)
 - The lezer grammar in `grammars/prql-lezer/` parses a parenthesized pipeline
   into a call with arguments, such as `derive x = (distance | in 0..20)`, and no
   longer treats `in` as an infix operator, which PRQL doesn't have. (@prql-bot,
