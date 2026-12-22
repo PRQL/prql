@@ -670,4 +670,35 @@ pub(super) mod test {
             .join(", ");
         assert_snapshot!(inputs, @"u -> default_db.employees, u -> default_db.departments");
     }
+
+    #[test]
+    fn test_let_value_referenced_twice() {
+        // Each reference to a `let` value is its own column; both used to share
+        // the declaration's id, so only the last one reached the SQL.
+        assert_snapshot!(crate::tests::compile(r#"
+        let x = 5
+        from t
+        select {a = x, b = x}
+        "#).unwrap(), @"
+        SELECT
+          5 AS a,
+          5 AS b
+        FROM
+          t
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let x = 5
+        from t
+        derive {a = x}
+        derive {b = x}
+        "#).unwrap(), @"
+        SELECT
+          *,
+          5 AS a,
+          5 AS b
+        FROM
+          t
+        ");
+    }
 }

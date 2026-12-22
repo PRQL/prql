@@ -169,7 +169,18 @@ impl pl::PlFold for Resolver<'_> {
                                 self.fold_expr(expr)?
                             }
                         }
-                        _ => self.fold_expr(expr.as_ref().clone())?,
+                        _ => {
+                            let mut expr = self.fold_expr(expr.as_ref().clone())?;
+                            // Each reference to a value is a node of its own.
+                            // Keeping the declaration's id would make two
+                            // references to one `let` the same column, and
+                            // lowering would keep only the last of them. A
+                            // relation keeps its id: its lineage refers to it.
+                            if expr.lineage.is_none() {
+                                expr.id = None;
+                            }
+                            expr
+                        }
                     },
 
                     DeclKind::InstanceOf(_, ty) => {
