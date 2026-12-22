@@ -36,7 +36,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: "20.x"
+          node-version: "24.x"
           cache: "npm"
           cache-dependency-path: "**/package-lock.json"
 
@@ -57,12 +57,12 @@ jobs:
       - uses: go-task/setup-task@v2
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-          version: 3.54.0
+          version: 3.55.0
 
       - name: 🕷️ Build web
         run: task web:build
 
-      - uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: web/website/public/
 

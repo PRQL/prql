@@ -123,12 +123,21 @@ pub(super) fn translate_wildcards(ctx: &AnchorContext, cols: Vec<CId>) -> (Vec<C
 fn deduplicate_select_items(items: &mut Vec<SelectItem>) {
     // Dropping all duplicated identifiers
     let mut seen = HashSet::new();
+    let mut seen_wildcards = HashSet::new();
     items.retain(|select_item| match select_item {
         SelectItem::UnnamedExpr(sql_ast::Expr::CompoundIdentifier(idents)) => {
-            // If any of the identifiers hadn't been seen yet, retain the expr
-            idents.iter().any(|ident| seen.insert(ident.clone()))
+            // Key on the whole qualified path, so a table qualifier (e.g. `bar`
+            // in `bar.x`) is never conflated with a same-named column alias.
+            // Keying on `value` ignores `quote_style`, so items differing only
+            // in quoting dedup together (intended).
+            let key = idents.iter().map(|i| i.value.clone()).collect::<Vec<_>>();
+            seen.insert(key)
         }
-        SelectItem::ExprWithAlias { alias, .. } => seen.insert(alias.clone()),
+        SelectItem::ExprWithAlias { alias, .. } => seen.insert(vec![alias.value.clone()]),
+        // the same wildcard twice repeats all of its columns, e.g. `*, *`
+        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => {
+            seen_wildcards.insert(select_item.clone())
+        }
         _ => true,
     });
 }
@@ -138,6 +147,7 @@ pub(super) fn translate_select_items(
     mut excluded: Excluded,
     ctx: &mut Context,
 ) -> Result<Vec<SelectItem>> {
+    let qualify_wildcard = cols.len() > 1 && ctx.dialect.qualify_wildcard_beside_columns();
     let mut res: Vec<_> = cols
         .into_iter()
         .map(|cid| {
@@ -152,7 +162,13 @@ pub(super) fn translate_select_items(
             let t = &ctx.anchor.relation_instances[riid];
             let table_name = t.table_ref.name.clone().map(Ident::from_name);
 
-            let ident = translate_ident(table_name, Some("*".to_string()), ctx);
+            let ident = match table_name {
+                Some(table) if qualify_wildcard => (table.into_iter())
+                    .chain(std::iter::once("*".to_string()))
+                    .map(|part| translate_ident_part(part, ctx))
+                    .collect(),
+                table_name => translate_ident(table_name, Some("*".to_string()), ctx),
+            };
 
             // excluded columns
             let opts = (excluded.remove(&cid))

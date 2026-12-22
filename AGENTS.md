@@ -15,6 +15,11 @@ cargo insta test -p prqlc --lib -- resolver
 cargo insta test -p prqlc --test integration -- date
 ```
 
+The CLI tests in `prqlc/prqlc/src/cli/` run the `target/debug/prqlc` executable
+via `get_cargo_bin`. A run filtered to `--bins` or `--bin prqlc` doesn't rebuild
+that executable, so run `cargo build -p prqlc` first — otherwise those tests
+check the old binary, and `--accept` snapshots its output.
+
 **Before returning to user** (~30s):
 
 ```sh
@@ -138,6 +143,15 @@ commit rather than dropping it. Internal refactors, test-only changes and
 workflow regens don't need one. See
 `web/book/src/project/contributing/development.md` under **Contribution workflow
 › Commits**.
+
+A change that makes a query fail to compile is breaking, even when it fixes a
+bug, if that query previously compiled to the output its author intended. File
+it under the heading for the area it changes (**Language** for the language),
+never **Fixes**, and mark it breaking in the entry: a leading `_Breaking_:`, or
+a closing "This is a small breaking change — …" sentence naming what no longer
+compiles. A query that previously compiled to invalid SQL or a wrong value, or
+crashed, and now reports an error is an ordinary fix: it stays under **Fixes**,
+unmarked.
 
 Documentation counts as user-facing when it documents how to use PRQL: the
 book's tutorial, reference, bindings and integrations pages, the bindings'

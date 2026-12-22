@@ -91,6 +91,10 @@ fn translate_select_pipeline(
         })
         .try_collect()?;
 
+    if from.is_empty() {
+        from = from_dummy_table(ctx);
+    }
+
     let joins = pipeline
         .pluck(|t| t.into_join())
         .into_iter()
@@ -287,7 +291,7 @@ fn translate_set_ops_pipeline(
 
         let op = match &transform {
             Union { .. } => sql_ast::SetOperator::Union,
-            Except { .. } => sql_ast::SetOperator::Except,
+            Except { .. } => context.dialect.except_operator(),
             Intersect { .. } => sql_ast::SetOperator::Intersect,
             Sort(_) => continue,
             _ => unreachable!(),
@@ -484,12 +488,17 @@ fn translate_cte(cte: Cte, ctx: &mut Context) -> Result<(sql_ast::Cte, bool)> {
 
     let cte_name = translate_ident(Some(cte_name), None, ctx).pop().unwrap();
 
+    let mut columns = Vec::new();
     let (query, recursive) = match cte.kind {
         // base case
         CteKind::Normal(rel) => (translate_relation(rel, ctx)?, false),
 
         // special: WITH RECURSIVE
-        CteKind::Loop { initial, step } => {
+        CteKind::Loop {
+            initial,
+            step,
+            columns: names,
+        } => {
             // compile initial
             let initial = query_to_set_expr(translate_relation(initial, ctx)?, ctx);
 
@@ -508,12 +517,36 @@ fn translate_cte(cte: Cte, ctx: &mut Context) -> Result<(sql_ast::Cte, bool)> {
             // This meant that it had to wrap any-non-first CTE into a *nested* WITH, so the inner
             // WITH could be RECURSIVE. If a dialect ever needs that, the removed implementation is
             // in the history of this file (deleted in #6190).
-            (inner_query, true)
+            if ctx.dialect.with_recursive_keyword() {
+                (inner_query, true)
+            } else {
+                // Without the keyword, the recursive CTE lists its column names instead.
+                let Some(names) = names else {
+                    return Err(Error::new_simple(
+                        "the columns of a `loop` must be known on this dialect, which lists \
+                         them on the recursive query",
+                    )
+                    .push_hint("add a `select` before the `loop`"));
+                };
+                columns = (names.into_iter())
+                    .map(|name| translate_ident_part(name, ctx))
+                    .collect();
+                (inner_query, false)
+            }
         }
     };
 
+    let mut alias = cte_table_alias(cte_name);
+    alias.columns = columns
+        .into_iter()
+        .map(|name| sql_ast::TableAliasColumnDef {
+            name,
+            data_type: None,
+        })
+        .collect();
+
     let cte = sql_ast::Cte {
-        alias: cte_table_alias(cte_name),
+        alias,
         query: Box::new(query),
         from: None,
         materialized: None,
@@ -547,6 +580,7 @@ fn translate_relation_literal(data: RelationLiteral, ctx: &Context) -> Result<sq
 
         return Ok(default_query(sql_ast::SetExpr::Select(Box::new(Select {
             projection: nulls,
+            from: from_dummy_table(ctx),
             selection: Some(sql_ast::Expr::Value(sql_ast::Value::Boolean(false).into())),
             ..default_select()
         }))));
@@ -564,6 +598,7 @@ fn translate_relation_literal(data: RelationLiteral, ctx: &Context) -> Result<sq
                     })
                 })
                 .try_collect()?,
+            from: from_dummy_table(ctx),
             ..default_select()
         }));
 
@@ -651,6 +686,31 @@ fn all(mut exprs: Vec<Expr>) -> Option<Expr> {
         };
     }
     Some(condition)
+}
+
+/// `FROM <dummy table>` for a `SELECT` with no source, on dialects that require
+/// a `FROM` clause; nothing elsewhere.
+fn from_dummy_table(ctx: &Context) -> Vec<TableWithJoins> {
+    (ctx.dialect.dummy_table().into_iter())
+        .map(|name| TableWithJoins {
+            relation: TableFactor::Table {
+                name: sql_ast::ObjectName(vec![sqlparser::ast::ObjectNamePart::Identifier(
+                    sql_ast::Ident::new(name),
+                )]),
+                alias: None,
+                args: None,
+                with_hints: vec![],
+                with_ordinality: false,
+                version: None,
+                partitions: vec![],
+                json_path: None,
+                sample: None,
+                index_directives: vec![],
+                inheritance: None,
+            },
+            joins: vec![],
+        })
+        .collect()
 }
 
 fn default_query(body: sql_ast::SetExpr) -> sql_ast::Query {

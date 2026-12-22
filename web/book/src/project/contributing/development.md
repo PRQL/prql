@@ -78,8 +78,8 @@ website, we have a few options:
   cargo test
   ```
 
-  ...and if that doesn't complete successfully, ensure we have Python >= 3.9, to
-  compile `prqlc-python`.
+  ...and if that doesn't complete successfully, ensure we have Python >= 3.10,
+  to compile `prqlc-python`.
 
 - For more involved contributions, such as building the website, playground,
   book, or some release artifacts, we'll need some additional tools. But we
@@ -407,6 +407,24 @@ inconsistent in watchexec. Let's revert back if it gets solved.
 The goal of our tests is to allow us to make changes quickly. If they're making
 it more difficult to make changes, or there are missing tests that would offer
 the confidence to make changes faster, please raise an issue.
+
+---
+
+## Minimum supported Rust version
+
+The MSRV tracks the `rustc` shipped in
+[Debian stable](https://packages.debian.org/stable/rustc). We raise it only once
+a Debian stable release ships a newer `rustc`, so PRQL keeps building from
+distribution packages.
+
+The MSRV is set in two places that must match:
+
+- `rust-version` in the workspace `Cargo.toml`;
+- `metadata.msrv` in `prqlc/prqlc/Cargo.toml`, which the nightly `test-msrv` job
+  in `.github/workflows/tests.yaml` checks with `cargo msrv verify`.
+
+`rust-toolchain.toml` is separate: it sets the default toolchain for development
+and CI, and the `update-rust-toolchain` job bumps it independently of the MSRV.
 
 ---
 

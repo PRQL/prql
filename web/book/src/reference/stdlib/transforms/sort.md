@@ -56,7 +56,8 @@ _end_ of the query. Consequently, most relation transforms retain the row order.
 The explicit semantics are:
 
 - `sort` introduces a new order,
-- `group` resets the order,
+- `group` resets the order, except `group {}`, which has no partition and keeps
+  it,
 - `join` retains the order of the left relation,
 - database tables don't have a known order.
 

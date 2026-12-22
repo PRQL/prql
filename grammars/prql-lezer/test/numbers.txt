@@ -69,3 +69,43 @@ filter 0o777
 ==>
 
 Query(Pipeline(CallExpression(Identifier,ArgList(Integer))))
+
+# Scientific notation, uppercase exponent
+
+filter 1E5
+
+==>
+
+Query(Pipeline(CallExpression(Identifier,ArgList(Integer))))
+
+# Scientific notation, negative exponent
+
+filter 1e-3
+
+==>
+
+Query(Pipeline(CallExpression(Identifier,ArgList(Integer))))
+
+# Decimal with a negative exponent
+
+filter 1.5e-3
+
+==>
+
+Query(Pipeline(CallExpression(Identifier,ArgList(Float))))
+
+# Decimal with an explicitly positive exponent
+
+filter 1.5e+3
+
+==>
+
+Query(Pipeline(CallExpression(Identifier,ArgList(Float))))
+
+# Decimal with an uppercase exponent
+
+filter 2.5E2
+
+==>
+
+Query(Pipeline(CallExpression(Identifier,ArgList(Float))))

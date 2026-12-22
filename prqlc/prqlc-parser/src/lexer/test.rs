@@ -2,7 +2,7 @@ use chumsky::Parser;
 use insta::assert_debug_snapshot;
 use insta::assert_snapshot;
 
-use crate::lexer::lr::{Literal, TokenKind, Tokens};
+use crate::lexer::lr::{Literal, TokenKind, Tokens, ValueAndUnit};
 use crate::lexer::{lex_source, lex_source_recovery, lexer, literal, quoted_string};
 
 #[test]
@@ -67,6 +67,15 @@ fn numbers() {
     // Octal notation
     test_number_parsing("0o777", Literal::Integer(511));
 
+    // Underscores between digits
+    test_number_parsing("0b1111_0000", Literal::Integer(0b1111_0000));
+    test_number_parsing(
+        "0b_1111_0000_1111_0000",
+        Literal::Integer(0b1111_0000_1111_0000),
+    );
+    test_number_parsing("0xdead_beef", Literal::Integer(0xdead_beef));
+    test_number_parsing("0o17_7", Literal::Integer(0o177));
+
     // Every digit is read, up to the largest i64
     test_number_parsing("0xffffffffffff1", Literal::Integer(0xffffffffffff1));
     test_number_parsing("0x7fffffffffffffff", Literal::Integer(i64::MAX));
@@ -74,6 +83,104 @@ fn numbers() {
     test_number_parsing(
         "0b111111111111111111111111111111111",
         Literal::Integer(0b111111111111111111111111111111111),
+    );
+}
+
+#[test]
+fn digit_separators() {
+    // A `_` is accepted only between two digits, in every kind of number
+    let lexes = |input: &str| literal().parse(input).into_result().unwrap();
+    assert_eq!(lexes("1_000"), Literal::Integer(1000));
+    assert_eq!(lexes("1_000.000_5"), Literal::Float(1000.0005));
+    assert_eq!(
+        lexes("1_000days"),
+        Literal::ValueAndUnit(ValueAndUnit {
+            n: 1000,
+            unit: "days".to_string()
+        })
+    );
+    assert_eq!(lexes("0xf_f"), Literal::Integer(255));
+    // One `_` straight after a prefix is also accepted
+    assert_eq!(lexes("0x_ff"), Literal::Integer(255));
+    assert_eq!(lexes("0b_1_0"), Literal::Integer(2));
+
+    // Trailing, doubled or misplaced underscores are lexer errors rather than
+    // a number followed by an identifier
+    let rejected = [
+        "0xff_",
+        "0xf__f",
+        "0x__ff",
+        "0x_",
+        "0b1_",
+        "0o7__7",
+        "1__000",
+        "1_",
+        "1_.5",
+        "1._5",
+        "1.5_",
+        "1__000days",
+        "1_days",
+    ];
+    let found = rejected
+        .iter()
+        .map(|input| {
+            let errors = lex_source(input).unwrap_err();
+            format!("{input}: {:?}", errors[0].reason)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_snapshot!(found, @r#"
+    0xff_: Unexpected { found: "'ff_'" }
+    0xf__f: Unexpected { found: "'f__f'" }
+    0x__ff: Unexpected { found: "'__ff'" }
+    0x_: Unexpected { found: "'_'" }
+    0b1_: Unexpected { found: "'1_'" }
+    0o7__7: Unexpected { found: "'7__7'" }
+    1__000: Unexpected { found: "'1__000'" }
+    1_: Unexpected { found: "'1_'" }
+    1_.5: Unexpected { found: "'1_.5'" }
+    1._5: Unexpected { found: "'1._5'" }
+    1.5_: Unexpected { found: "'1.5_'" }
+    1__000days: Unexpected { found: "'1__000days'" }
+    1_days: Unexpected { found: "'1_days'" }
+    "#);
+}
+
+#[test]
+fn decimal_numbers_out_of_range() {
+    // An interval too large for an i64, or a float that overflows to
+    // infinity, is an error rather than a different value.
+    let found = |input: &str| {
+        lex_source(input)
+            .unwrap_err()
+            .into_iter()
+            .map(|e| format!("{:?} at {:?}", e.reason, e.span))
+            .collect::<Vec<_>>()
+    };
+    assert_debug_snapshot!(found("99999999999999999999days"), @r#"
+    [
+        "Unexpected { found: \"'99999999999999999999days'\" } at Some(0:0-24)",
+    ]
+    "#);
+    assert_debug_snapshot!(found("1e400"), @r#"
+    [
+        "Unexpected { found: \"'1e400'\" } at Some(0:0-5)",
+    ]
+    "#);
+
+    // The largest values that fit still lex
+    let lexes = |input: &str| literal().parse(input).into_result().unwrap();
+    assert_eq!(lexes("9223372036854775807"), Literal::Integer(i64::MAX));
+    assert_eq!(lexes("1e308"), Literal::Float(1e308));
+    assert_eq!(lexes("99999999999999999999.0"), Literal::Float(1e20));
+    // A whole number too large for an i64 falls back to a float
+    assert_eq!(lexes("99999999999999999999"), Literal::Float(1e20));
+    assert_eq!(
+        lexes("9223372036854775807days"),
+        Literal::ValueAndUnit(ValueAndUnit {
+            n: i64::MAX,
+            unit: "days".to_string()
+        })
     );
 }
 
@@ -178,6 +285,22 @@ fn quotes() {
 
     // Add more tests for our implementation
     test_basic_string(r#""hello world""#, true, "hello world");
+
+    // Hex and unicode escapes
+    test_basic_string(r#""\x41""#, true, "A");
+    test_basic_string(r#""\u{41}""#, true, "A");
+    test_basic_string(r#""\u{1F600}""#, true, "\u{1F600}");
+
+    // Malformed hex and unicode escapes keep their text, like an unknown escape
+    // does, rather than dropping or inventing characters
+    test_basic_string(r#""\x4g""#, true, "x4g");
+    test_basic_string(r#""\x""#, true, "x");
+    test_basic_string(r#""\u{}z""#, true, "u{}z");
+    test_basic_string(r#""\u{41""#, true, "u{41");
+    test_basic_string(r#""\u{41 }""#, true, "u{41 }");
+    test_basic_string(r#""\u{1234567}""#, true, "u{1234567}");
+    test_basic_string(r#""\u{110000}""#, true, "u{110000}");
+    test_basic_string(r#""\u{D800}""#, true, "u{D800}");
 }
 
 #[test]
@@ -597,6 +720,40 @@ fn test_lex_source_non_ascii_spans() {
                 10..11: Ident("y"),
             ],
         ),
+    )
+    "#);
+}
+
+#[test]
+fn test_lex_param() {
+    assert_debug_snapshot!(lex_source("$1 $foo_bar $a.b"), @r#"
+    Ok(
+        Tokens(
+            [
+                0..0: Start,
+                0..2: Param("1"),
+                3..11: Param("foo_bar"),
+                12..16: Param("a.b"),
+            ],
+        ),
+    )
+    "#);
+    // A `$` with no name after it isn't a parameter.
+    assert_debug_snapshot!(lex_source("$"), @r#"
+    Err(
+        [
+            Error {
+                kind: Error,
+                span: Some(
+                    0:1-1,
+                ),
+                reason: Unexpected {
+                    found: "end of input",
+                },
+                hints: [],
+                code: None,
+            },
+        ],
     )
     "#);
 }

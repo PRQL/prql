@@ -3,7 +3,6 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
-use std::str::FromStr;
 
 use insta_cmd::assert_cmd_snapshot;
 use insta_cmd::get_cargo_bin;
@@ -168,8 +167,12 @@ fn compile_help() {
 
 #[test]
 fn long_query() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    let debug_log = temp_dir.path().join("log_test.html");
+
     assert_cmd_snapshot!(prqlc_command()
-        .args(["compile", "--hide-signature-comment", "--debug-log=log_test.html"])
+        .args(["compile", "--hide-signature-comment"])
+        .arg(format!("--debug-log={}", debug_log.display()))
         .pass_stdin(r#"
 let long_query = (
   from employees
@@ -266,20 +269,22 @@ from long_query
     ");
 
     // don't check the contents, they are very prone to change
-    assert!(PathBuf::from_str("./log_test.html").unwrap().is_file());
+    assert!(debug_log.is_file());
 }
 
 #[test]
 fn compile_project() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    let debug_log = temp_dir.path().join("log_test.json");
     let mut cmd = prqlc_command();
     cmd.args([
         "compile",
         "--hide-signature-comment",
-        "--debug-log=log_test.json",
         project_path().to_str().unwrap(),
         "-",
         "main",
     ]);
+    cmd.arg(format!("--debug-log={}", debug_log.display()));
 
     assert_cmd_snapshot!(cmd, @"
     success: true
@@ -326,7 +331,7 @@ fn compile_project() {
     ");
 
     // don't check the contents, they are very prone to change
-    assert!(PathBuf::from_str("./log_test.json").unwrap().is_file());
+    assert!(debug_log.is_file());
 
     assert_cmd_snapshot!(prqlc_command()
       .args([
@@ -380,11 +385,16 @@ fn format() {
     // Copy files from project_path() to temp_dir
     copy_dir(&project_path(), temp_dir.path());
 
-    // Run fmt command on the temp directory
-    let _result = prqlc_command()
+    // Run fmt command on the temp directory. A failing `fmt` leaves the files
+    // untouched, so the comparison below would pass without checking anything.
+    let status = prqlc_command()
         .args(["fmt", temp_dir.path().to_str().unwrap()])
         .status()
         .unwrap();
+    assert!(
+        status.success(),
+        "`prqlc fmt` on a directory failed: {status}"
+    );
 
     // Check if files in temp_dir match the original files
     compare_directories(&project_path(), temp_dir.path());
@@ -404,7 +414,8 @@ fn copy_dir(src: &Path, dst: &Path) {
 }
 
 fn compare_directories(dir1: &Path, dir2: &Path) {
-    for entry in WalkDir::new(dir1).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(dir1) {
+        let entry = entry.unwrap();
         let path1 = entry.path();
         if path1.is_file() {
             let relative_path = path1.strip_prefix(dir1).unwrap();
@@ -537,12 +548,13 @@ fn debug() {
     // different results, and didn't repro on Mac. It having different results
     // makes it difficult to debug, and we get most of the value by just
     // checking it runs successfully.
-    prqlc_command()
+    let status = prqlc_command()
         .args(["debug", "ast"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
         .unwrap();
+    assert!(status.success(), "`prqlc debug ast` failed: {status}");
 }
 
 // The output of `prqlc debug json-schema` is long, so rather than

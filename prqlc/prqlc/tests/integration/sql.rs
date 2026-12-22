@@ -387,12 +387,14 @@ fn date_trunc_snowflake() {
     "#);
 }
 
-#[test]
-fn date_trunc_unsupported_dialects() {
-    // SQLite has no DATE_TRUNC function
+#[rstest]
+#[case::sqlite(sql::Dialect::SQLite)]
+#[case::mysql(sql::Dialect::MySql)]
+fn date_trunc_unsupported_dialects(#[case] dialect: sql::Dialect) {
+    // Neither SQLite nor MySQL has a DATE_TRUNC function
     assert!(compile_with_sql_dialect(
         r#"from events | select (event_time | date.trunc "day")"#,
-        sql::Dialect::SQLite
+        dialect
     )
     .is_err());
 }
@@ -426,7 +428,6 @@ fn date_to_text_bigquery_rfc3339() {
 #[case::duckdb(sql::Dialect::DuckDb, "DATE_TRUNC('day', event_time)")]
 #[case::postgres(sql::Dialect::Postgres, "DATE_TRUNC('day', event_time)")]
 #[case::mssql(sql::Dialect::MsSql, "DATETRUNC(day, event_time)")]
-#[case::mysql(sql::Dialect::MySql, "DATE_TRUNC('day', event_time)")]
 #[case::clickhouse(sql::Dialect::ClickHouse, "DATE_TRUNC('day', event_time)")]
 #[case::bigquery(sql::Dialect::BigQuery, "DATE_TRUNC(event_time, DAY)")]
 fn date_trunc_operator(#[case] dialect: sql::Dialect, #[case] expected_date_trunc: &'static str) {
@@ -4982,6 +4983,64 @@ fn test_table_variable_in_scalar_context() {
        │ Help: use a join instead, or inline the subquery
     ───╯
     ");
+
+    // Outside an operator, a table variable was compiled to its bare name:
+    // `derive is_mod = mod_id` gave `SELECT *, mod_id FROM modlog`.
+    for (transform, column) in [
+        ("derive is_mod = mod_id", 17),
+        ("select {actor_id, m = mod_id}", 23),
+        ("group mod_id (aggregate {c = count this})", 7),
+        ("sort mod_id", 6),
+        ("derive x = case [actor_id == 1 => mod_id]", 35),
+    ] {
+        let query =
+            format!("let mod_id = (from users | select id | take 1)\nfrom modlog\n{transform}");
+        let err = compile(&query).unwrap_err().to_string();
+        assert!(
+            err.contains("table variable cannot be used as a scalar value")
+                && err.contains(&format!("[ :3:{column} ]")),
+            "{transform}:\n{err}"
+        );
+    }
+
+    // Once joined, the table is an input of the relation, and its bare name
+    // is still written by name: Postgres reads it as a whole-row value.
+    assert_snapshot!(compile(
+        r#"
+    let t = (from users | select id)
+
+    from modlog
+    join t (==id)
+    select {modlog.actor_id, t}
+    "#,
+    )
+    .unwrap(), @"
+    WITH
+    t AS (
+      SELECT
+        id
+      FROM
+        users
+    )
+    SELECT
+      modlog.actor_id,
+      t
+    FROM
+      modlog
+      INNER JOIN t ON modlog.id = t.id
+    ");
+
+    // Interpolated into an s-string, a table variable still compiles, written
+    // by name. (Its CTE is dropped, which is #1762.)
+    compile(
+        r#"
+    let mod_id = (from users | select id | take 1)
+
+    from modlog
+    derive is_mod = s"actor_id IN (SELECT id FROM {mod_id})"
+    "#,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -5340,6 +5399,45 @@ fn test_exclude_columns_06() {
 }
 
 #[test]
+fn test_exclude_relation_and_nested_tuple() {
+    // A relation name and a nested tuple resolve to tuples, not identifiers.
+    assert_snapshot!(compile(r#"
+    from t
+    join u (==id)
+    select !{u}
+    "#).unwrap(), @"
+    SELECT
+      t.*
+    FROM
+      t
+      INNER JOIN u ON t.id = u.id
+    ");
+
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{ {a, b} }
+    "#).unwrap(), @"
+    SELECT
+      c
+    FROM
+      t
+    ");
+
+    // A nested complement excludes everything but its own exclusions.
+    assert_snapshot!(compile(r#"
+    from t
+    select {a, b, c}
+    select !{!{a}}
+    "#).unwrap(), @"
+    SELECT
+      a
+    FROM
+      t
+    ");
+}
+
+#[test]
 fn test_exclude_columns_07() {
     assert_snapshot!(compile(r#"
     prql target:sql.duckdb
@@ -5358,6 +5456,145 @@ fn test_exclude_columns_07() {
       * EXCLUDE (bar)
     FROM
       table_0
+    "
+    );
+}
+
+#[test]
+fn test_exclude_columns_kept_by_group() {
+    // https://github.com/PRQL/prql/issues/4041
+    assert_snapshot!(compile(r#"
+    prql target:sql.bigquery
+    from foo
+    select !{a, b}
+    group {c} (
+      sort {-d}
+      take 1
+    )
+    "#).unwrap(),
+        @"
+    WITH
+    table_0 AS (
+      SELECT
+        * EXCEPT (a, b),
+        ROW_NUMBER() OVER (
+          PARTITION BY
+            c
+          ORDER BY
+            d DESC
+        ) AS _expr_0
+      FROM
+        foo
+    )
+    SELECT
+      * EXCEPT (_expr_0)
+    FROM
+      table_0
+    WHERE
+      _expr_0 <= 1
+    "
+    );
+}
+
+#[test]
+fn test_exclude_columns_kept_by_select() {
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a, b}
+    select !{c}
+    "#).unwrap(),
+        @"
+    SELECT
+      * EXCLUDE (a, b, c)
+    FROM
+      foo
+    "
+    );
+}
+
+#[test]
+fn test_exclude_columns_kept_after_derive_with_same_name() {
+    // https://github.com/PRQL/prql/issues/6688
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a}
+    derive {a = b + 1}
+    select !{c}
+    "#).unwrap(),
+        @"
+    SELECT
+      * EXCLUDE (a, c),
+      b + 1 AS a
+    FROM
+      foo
+    ");
+
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a}
+    derive {a = b + 1}
+    group {c} (take 1)
+    "#).unwrap(),
+        @"
+    SELECT DISTINCT
+      ON (c) * EXCLUDE (a),
+      b + 1 AS a
+    FROM
+      foo
+    ");
+}
+
+#[test]
+fn test_exclude_columns_keep_group_key() {
+    assert_snapshot!(compile(r#"
+    prql target:sql.duckdb
+    from foo
+    select !{a}
+    group {c} (sort {-d} | take 1)
+    select !{b}
+    "#).unwrap(),
+        @"
+    SELECT DISTINCT
+      ON (c) * EXCLUDE (a, b)
+    FROM
+      foo
+    ORDER BY
+      c,
+      d DESC
+    ");
+}
+
+#[test]
+fn test_select_from_relation_with_joined_wildcards() {
+    // https://github.com/PRQL/prql/issues/2965
+    assert_snapshot!(compile(r#"
+    let top_50 = (
+      from inv=invoice_items
+      join side:left t=tracks (==track_id)
+    )
+
+    from top_50
+    take 1
+    "#).unwrap(),
+        @"
+    WITH
+    top_50 AS (
+      SELECT
+        inv.*,
+        t.*
+      FROM
+        invoice_items AS inv
+        LEFT OUTER JOIN tracks AS t ON inv.track_id = t.track_id
+    )
+    SELECT
+      *
+    FROM
+      top_50
+    LIMIT
+      1
     "
     );
 }
@@ -5818,6 +6055,21 @@ fn test_loop_2() {
 }
 
 #[test]
+fn test_loop_nested() {
+    // A recursive CTE can't be nested inside another one's step, so the step
+    // would reference an outer CTE that hasn't been defined yet.
+    assert_snapshot!(compile(r#"
+    from x
+    loop (
+      filter a < 3
+      loop (filter a < 2)
+    )
+    "#).unwrap_err(),
+        @"Error: nested `loop` is not supported"
+    );
+}
+
+#[test]
 fn test_params() {
     assert_snapshot!(compile(r#"
     from invoices
@@ -6044,7 +6296,34 @@ fn test_read_parquet_duckdb() {
     "
     );
 
-    // TODO: `from x=(read_parquet 'x.parquet')` currently fails
+    // An aliased `read_parquet` call can be referenced by its alias
+    assert_snapshot!(compile(r#"
+    from x=(std.read_parquet 'x.parquet')
+    join y=(std.read_parquet 'y.parquet') (x.foo == y.foo)
+    select {x.foo, y.bar}
+    "#).unwrap(),
+        @"
+    WITH
+    table_0 AS (
+      SELECT
+        *
+      FROM
+        read_parquet('x.parquet')
+    ),
+    table_1 AS (
+      SELECT
+        *
+      FROM
+        read_parquet('y.parquet')
+    )
+    SELECT
+      table_0.foo,
+      table_1.bar
+    FROM
+      table_0
+      INNER JOIN table_1 ON table_0.foo = table_1.foo
+    "
+    );
 }
 
 #[test]
@@ -6971,6 +7250,37 @@ fn test_aggregate_of_cast() {
       COALESCE(SUM(CAST(artist_id AS int)), 0) AS total_cast
     FROM
       artists
+    ");
+}
+
+#[test]
+fn test_aggregate_of_case_in_expression() {
+    // https://github.com/PRQL/prql/issues/5175 — a case inside an aggregate
+    // that is part of a larger expression stays in the grouped SELECT.
+    assert_snapshot!(compile(
+        r###"
+    from t
+    group {g} (aggregate {
+      n = (sum (case [x < 10 => 1, true => 0])) * 100 / (count this)
+    })
+        "###,
+    )
+    .unwrap(), @"
+    SELECT
+      g,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN x < 10 THEN 1
+            ELSE 0
+          END
+        ),
+        0
+      ) * 100 / COUNT(*) AS n
+    FROM
+      t
+    GROUP BY
+      g
     ");
 }
 
@@ -7946,6 +8256,414 @@ fn test_oracle_table_alias_omits_as() {
         FETCH FIRST
           5 ROWS ONLY
       ) table_3
+    "#);
+}
+
+#[test]
+fn test_oracle_qualifies_wildcard_beside_columns() {
+    // On Oracle a bare `*` must be the whole select list: `SELECT *, x` is
+    // ORA-00923, `SELECT t.*, x` is fine.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from s.t
+    derive {y = x + 1}
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      "t".*,
+      "x" + 1 AS "y"
+    FROM
+      "s"."t"
+    "#);
+
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from a = t
+    take 3
+    derive {y = x + 1}
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      "a".*,
+      "x" + 1 AS "y"
+    FROM
+      "t" "a" OFFSET 0 ROWS
+    FETCH FIRST
+      3 ROWS ONLY
+    "#);
+
+    // A lone `*` stays bare.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      *
+    FROM
+      "t"
+    "#);
+}
+
+#[test]
+fn test_oracle_loop_lists_cte_columns() {
+    // Oracle's recursive subquery factoring has no `RECURSIVE` keyword, and the
+    // recursive query must name its columns.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from employees
+    select {id = employee_id, boss = reports_to, depth = 0}
+    filter boss == null
+    loop (
+        join e = employees (this.id == that.reports_to)
+        select {id = e.employee_id, boss = e.reports_to, depth = depth + 1}
+    )
+    sort id
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_1" AS (
+      SELECT
+        "employee_id" AS "id",
+        "reports_to" AS "boss",
+        0 AS "depth"
+      FROM
+        "employees"
+    ),
+    "table_0" ("id", "boss", "depth") AS (
+      SELECT
+        "id",
+        "boss",
+        "depth"
+      FROM
+        "table_1"
+      WHERE
+        "boss" IS NULL
+      UNION ALL
+      SELECT
+        "e"."employee_id" AS "_expr_0",
+        "e"."reports_to" AS "_expr_1",
+        "table_0"."depth" + 1
+      FROM
+        "table_0"
+        INNER JOIN "employees" "e" ON "table_0"."id" = "e"."reports_to"
+    )
+    SELECT
+      "id",
+      "boss",
+      "depth"
+    FROM
+      "table_0" "table_2"
+    ORDER BY
+      "id"
+    "#);
+}
+
+#[test]
+fn test_oracle_loop_lists_cte_columns_of_wrapped_initial() {
+    // A `take` wraps the initial query in a derived table, so its SELECT is a
+    // wildcard; the column list comes from the columns the loop is referenced by.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from employees
+    select {employee_id, reports_to}
+    take 5
+    loop (
+        join x = employees (this.employee_id == that.reports_to)
+        select {x.employee_id, x.reports_to}
+    )
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_0" ("employee_id", "reports_to") AS (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "employee_id",
+            "reports_to"
+          FROM
+            "employees" OFFSET 0 ROWS
+          FETCH FIRST
+            5 ROWS ONLY
+        ) table_2
+      UNION ALL
+      SELECT
+        "x"."employee_id" AS "_expr_0",
+        "x"."reports_to" AS "_expr_1"
+      FROM
+        "table_0"
+        INNER JOIN "employees" "x" ON "table_0"."employee_id" = "x"."reports_to"
+    )
+    SELECT
+      "employee_id",
+      "reports_to"
+    FROM
+      "table_0" "table_1"
+    "#);
+
+    // Without a `select`, the columns aren't known.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from employees
+    filter reports_to == null
+    loop (
+        join x = employees (this.employee_id == that.reports_to)
+        select {x.employee_id, x.reports_to}
+    )
+    "###, sql::Dialect::Oracle
+    ).unwrap_err(), @"
+    Error: the columns of a `loop` must be known on this dialect, which lists them on the recursive query
+    ↳ Hint: add a `select` before the `loop`
+    ");
+}
+
+#[test]
+fn test_oracle_relation_literal_selects_from_dual() {
+    // Before 23ai, Oracle's `SELECT` requires a `FROM` clause; `DUAL` is its
+    // one-row table for selecting constants.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from [{n = 1}, {n = 2}]
+    select {m = n + 1}
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_0" AS (
+      SELECT
+        1 AS "n"
+      FROM
+        DUAL
+      UNION ALL
+      SELECT
+        2 AS "n"
+      FROM
+        DUAL
+    )
+    SELECT
+      "n" + 1 AS "m"
+    FROM
+      "table_0"
+    "#);
+
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from [{track_id = 0, album_id = 1}]
+    join side:left [{album_id = 1, title = "Songs"}] (==album_id)
+    aggregate {c = count this}
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_0" AS (
+      SELECT
+        0 AS "track_id",
+        1 AS "album_id"
+      FROM
+        DUAL
+    ),
+    "table_1" AS (
+      SELECT
+        1 AS "album_id",
+        'Songs' AS "title"
+      FROM
+        DUAL
+    )
+    SELECT
+      COUNT(*) AS "c"
+    FROM
+      "table_0"
+      LEFT OUTER JOIN "table_1" ON "table_0"."album_id" = "table_1"."album_id"
+    "#);
+}
+
+#[test]
+fn test_oracle_set_operations() {
+    // Before 21c Oracle has `INTERSECT` and `MINUS` but no `EXCEPT`, no
+    // `DISTINCT` quantifier, and no `INTERSECT ALL` / `EXCEPT ALL`.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    let distinct = rel -> (from t = _param.rel | group {t.*} (take 1))
+    from a
+    select {x}
+    distinct
+    remove (from b | select {x} | distinct)
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_0" AS (
+      SELECT DISTINCT
+        "x"
+      FROM
+        "b"
+    )
+    SELECT
+      "x"
+    FROM
+      "a"
+    MINUS
+    SELECT
+      *
+    FROM
+      "table_0"
+    "#);
+
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    let distinct = rel -> (from t = _param.rel | group {t.*} (take 1))
+    from a
+    select {x}
+    distinct
+    intersect (from b | select {x} | distinct)
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_0" AS (
+      SELECT DISTINCT
+        "x"
+      FROM
+        "b"
+    )
+    SELECT
+      "x"
+    FROM
+      "a"
+    INTERSECT
+    SELECT
+      *
+    FROM
+      "table_0"
+    "#);
+
+    // Without `distinct`, the multiset forms fall back to joins.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from a
+    select {x}
+    remove (from b | select {x})
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    WITH
+    "table_0" AS (
+      SELECT
+        "x"
+      FROM
+        "b"
+    )
+    SELECT
+      "a"."x"
+    FROM
+      "a"
+      LEFT OUTER JOIN "table_0" ON "a"."x" = "table_0"."x"
+    WHERE
+      "table_0"."x" IS NULL
+    "#);
+}
+
+#[test]
+fn test_oracle_math_functions() {
+    // Oracle has no `PI`, `LOG10`, `DEGREES`, `RADIANS`, `POW` or `%`, and its
+    // `LOG` takes the base first.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    select {
+        a = math.pi,
+        b = math.log10 x,
+        c = math.log 2 x,
+        d = math.degrees (x + y),
+        e = math.radians x,
+        f = (x | math.pow 2),
+        g = x % (y + 1),
+        h = (x + 1) % 2 * 3,
+    }
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      ACOS(-1) AS "a",
+      LOG(10, "x") AS "b",
+      LOG(2, "x") AS "c",
+      (("x" + "y") * 180 / ACOS(-1)) AS "d",
+      ("x" * ACOS(-1) / 180) AS "e",
+      POWER("x", 2) AS "f",
+      MOD("x", "y" + 1) AS "g",
+      MOD("x" + 1, 2) * 3 AS "h"
+    FROM
+      "t"
+    "#);
+}
+
+#[test]
+fn test_relation_literal_without_dummy_table() {
+    // Dialects that accept a `SELECT` without `FROM` are unchanged.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from [{n = 1}]
+    "###, sql::Dialect::Postgres
+    ).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        1 AS n)
+    SELECT
+      n
+    FROM
+      table_0
+    ");
+}
+
+#[test]
+fn test_oracle_text_functions() {
+    // `CHAR_LENGTH` and `SUBSTRING` don't exist on Oracle, and its `CONCAT`
+    // takes two arguments before 23ai.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    filter (n | text.starts_with (p + q)) || (n | text.ends_with "os")
+    select {
+        a = (n | text.length),
+        b = (n | text.extract 2 5),
+    }
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      LENGTH("n") AS "a",
+      SUBSTR("n", 2, 5) AS "b"
+    FROM
+      "t"
+    WHERE
+      "n" LIKE ("p" + "q") || '%'
+      OR "n" LIKE '%' || 'os'
+    "#);
+}
+
+#[test]
+fn test_oracle_regex_and_concat_array() {
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    filter (n ~= "Lo.e")
+    group g (aggregate {s = concat_array n})
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      "g",
+      COALESCE(LISTAGG("n", ''), '') AS "s"
+    FROM
+      "t"
+    WHERE
+      REGEXP_LIKE("n", 'Lo.e')
+    GROUP BY
+      "g"
+    "#);
+}
+
+#[test]
+fn test_oracle_fstring_uses_double_pipe() {
+    // Oracle's `CONCAT` takes two arguments before 23ai. `||` ranks with
+    // binary `+`/`-`, evaluated left to right, so an additive operand on the
+    // right needs parentheses: `'-' || x - y` would be `('-' || x) - y`.
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    derive {s = x + y, d = x - y, p = x * y}
+    select {
+        a = f"{s}-{d}-{p}",
+        b = f"  {n}  ",
+        c = f"{x}{y}" + 1,
+    }
+    "###, sql::Dialect::Oracle
+    ).unwrap(), @r#"
+    SELECT
+      "x" + "y" || '-' || ("x" - "y") || '-' || "x" * "y" AS "a",
+      '  ' || "n" || '  ' AS "b",
+      ("x" || "y") + 1 AS "c"
+    FROM
+      "t"
     "#);
 }
 

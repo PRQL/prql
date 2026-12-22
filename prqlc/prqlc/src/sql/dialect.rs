@@ -248,6 +248,25 @@ pub(super) trait DialectHandler: Any + Debug {
         None
     }
 
+    /// Whether a `*` next to other select items must be qualified, `t.*, x`
+    /// rather than `*, x`.
+    fn qualify_wildcard_beside_columns(&self) -> bool {
+        false
+    }
+
+    /// Whether a recursive CTE is introduced by `WITH RECURSIVE`. Dialects
+    /// without the keyword (Oracle) instead require the recursive CTE to list
+    /// its column names, `WITH t (a, b) AS (...)`.
+    fn with_recursive_keyword(&self) -> bool {
+        true
+    }
+
+    /// The table a `SELECT` reads from when it has no source of its own, on
+    /// dialects whose grammar requires a `FROM` clause.
+    fn dummy_table(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Support for DISTINCT in set ops (UNION DISTINCT, INTERSECT DISTINCT)
     /// When not supported we fallback to implicit DISTINCT.
     fn set_ops_distinct(&self) -> bool {
@@ -262,6 +281,11 @@ pub(super) trait DialectHandler: Any + Debug {
 
     fn intersect_all(&self) -> bool {
         self.except_all()
+    }
+
+    /// The set operator for `EXCEPT`; Oracle spells it `MINUS`.
+    fn except_operator(&self) -> sqlparser::ast::SetOperator {
+        sqlparser::ast::SetOperator::Except
     }
 
     /// Support for CONCAT function.
@@ -809,6 +833,54 @@ impl DialectHandler for OracleDialect {
     // https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html
     fn table_alias_uses_as(&self) -> bool {
         false
+    }
+
+    // A bare `*` must be the whole select list (ORA-00923 otherwise).
+    // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SELECT.html
+    fn qualify_wildcard_beside_columns(&self) -> bool {
+        true
+    }
+
+    // `CONCAT` takes exactly two arguments before 23ai, so f-strings use `||`.
+    // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CONCAT.html
+    fn has_concat_function(&self) -> bool {
+        false
+    }
+
+    /// Oracle ranks `||` with binary `+` and `-`, evaluated left to right:
+    /// <https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/About-SQL-Operators.html>
+    /// That is `BinaryOperator::Plus`'s strength of `10`.
+    fn string_concat_binding_strength(&self) -> i32 {
+        10
+    }
+
+    // Recursive subquery factoring has no `RECURSIVE` keyword, and requires a
+    // column alias list on the recursive query.
+    // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6__I2077142
+    fn with_recursive_keyword(&self) -> bool {
+        false
+    }
+
+    // A `SELECT` needs a `FROM` before 23ai; `DUAL` is the one-row table for it.
+    // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Selecting-from-the-DUAL-Table.html
+    fn dummy_table(&self) -> Option<&'static str> {
+        Some("DUAL")
+    }
+
+    // Before 21c, Oracle's set operators are `UNION [ALL]`, `INTERSECT` and
+    // `MINUS`: no `DISTINCT` quantifier, no `EXCEPT` and no `INTERSECT ALL` /
+    // `EXCEPT ALL`, which fall back to joins.
+    // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/The-UNION-ALL-INTERSECT-MINUS-Operators.html
+    fn set_ops_distinct(&self) -> bool {
+        false
+    }
+
+    fn except_all(&self) -> bool {
+        false
+    }
+
+    fn except_operator(&self) -> sqlparser::ast::SetOperator {
+        sqlparser::ast::SetOperator::Minus
     }
 }
 

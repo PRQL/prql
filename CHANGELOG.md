@@ -11,6 +11,13 @@
   previously discarded a sibling `b.prql`. This is a small breaking change —
   programs that relied on the last declaration winning now fail to compile.
   (@prql-bot, #6150)
+- Binary, hex and octal literals accept `_` between digits, as decimal literals
+  do: `0b1111_0000` previously failed to compile with `Unknown name _0000`.
+  Number literals of every kind now require each `_` to sit between two digits,
+  as in Python and JavaScript, so `0xff_`, `1__000`, `1_` and `1_.5` are lexer
+  errors. This is a small breaking change — decimal literals like these
+  previously compiled with the underscores ignored, and now fail to compile.
+  (@prql-bot, #6520)
 - Move all standard types into a dedicated `std.types` submodule in order to
   disambiguate between `type text` - `module text` and `type date` -
   `module date`. (@kgutwin, #6155)
@@ -32,6 +39,56 @@
 
 **Fixes**:
 
+- A `*` next to other columns is qualified with its table on the `sql.oracle`
+  target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
+- f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
+  target, parenthesizing operands for Oracle's precedence, where `||` ranks with
+  `+` and `-`. (@calin2k, #6453)
+- `remove` and `intersect` compile to `MINUS` and `INTERSECT`, or to joins for
+  their multiset forms, on the `sql.oracle` target. Oracle has no `EXCEPT`,
+  `DISTINCT` quantifier, `EXCEPT ALL` or `INTERSECT ALL` before 21c. (@calin2k,
+  #6452)
+- `loop` compiles to Oracle's recursive subquery factoring on the `sql.oracle`
+  target: no `RECURSIVE` keyword, and the recursive CTE lists its columns.
+  (@calin2k, #6451)
+- Relation literals select `FROM DUAL` on the `sql.oracle` target, since Oracle
+  requires a `FROM` clause before 23ai. (@calin2k, #6450)
+- On the `sql.oracle` target, `math.pi`, `math.log10`, `math.log`,
+  `math.degrees`, `math.radians`, `math.pow`, `%`, `text.length`,
+  `text.extract`, `text.starts_with`, `text.ends_with`, `~=` and `concat_array`
+  compile to functions Oracle has: `ACOS(-1)`, `LOG`, `POWER`, `MOD`, `LENGTH`,
+  `SUBSTR`, `||`, `REGEXP_LIKE` and `LISTAGG`. (@calin2k, #6449)
+- `prqlc watch` no longer wraps a Jinja interpolation in identifier quotes on
+  Snowflake and Oracle. (@prql-bot, #6689)
+- Columns excluded with `select !{...}` stay excluded after a later `select` or
+  `group`, rather than coming back in the star. (@jayspyroyale, #6678)
+- A column excluded with `select !{...}` stays excluded when a later `derive`
+  reuses its name, rather than appearing twice. (@prql-bot, #6690)
+- Selecting from a relation that joins two tables no longer repeats its wildcard
+  as `SELECT *, *`. (@jayspyroyale, #6680)
+- A `case` inside an aggregate that is part of a larger expression, such as
+  `(sum (case [...])) * 100`, stays in the grouped `SELECT` rather than moving
+  into a CTE without a `GROUP BY`, which produced invalid SQL. (@jayspyroyale,
+  #6677)
+- On `sql.mssql`, date, time and timestamp literals compile to
+  `CAST('…' AS DATE)`, `TIME`, `DATETIME2` or (with an offset) `DATETIMEOFFSET`,
+  and adding an interval to a date compiles to `DATEADD`. On `sql.sqlite`,
+  adding an interval compiles to `DATETIME(d, '+3 days')`. Both previously
+  emitted `INTERVAL` and typed literals these databases reject. (@prql-bot,
+  #6662)
+- Window functions after `group {}` keep an earlier `sort`, matching the final
+  `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
+  (@prql-bot, #6661)
+- Window functions after an `aggregate` no longer order by a column that the
+  aggregate removed, which produced invalid SQL. (@prql-bot, #6661)
+- An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
+  columns to exclude must be referenced by name, rather than silently ignoring
+  the parts that aren't column names. (@prql-bot, #6635)
+- `select x = sum salary` reports too many arguments to `select`, with a hint to
+  parenthesize the call, rather than ``Unknown name `salary` ``; and
+  `filter foo | in 5..10` points at the step that turns the relation into a
+  value rather than claiming the query doesn't begin with `from`. (@prql-bot,
+  #6622)
 - The Kate, nano and Emacs grammars highlight the `append`, `intersect`, `loop`
   and `remove` transforms, and the CodeMirror demo no longer offers `every`,
   `map` or `zip`, which aren't in the standard library, as completions.
@@ -50,6 +107,12 @@
   successfully without formatting anything. `lex`, `debug annotate` and
   `experimental highlight` report the same rather than claiming to have found
   multiple sources. (@prql-bot, #6587)
+- An interval too large for a 64-bit integer, such as
+  `99999999999999999999days`, and a number that overflows a float, such as
+  `1e400`, are now errors. They previously compiled to `INTERVAL 1 DAY` and
+  `inf`. (@prql-bot, #6595)
+- `prqlc watch` keeps a Jinja interpolation intact when digits directly follow
+  it. (@prql-bot, #6567)
 - `prqlc compile` on a directory with more than one root-level file starting
   with an uppercase letter reports the candidates as an error. It previously
   picked one of them at random as the root module. Files inside an uppercase
@@ -104,6 +167,13 @@
 - `prqlc fmt` keeps the parentheses around an aliased parameter default, such as
   `func x y:(a = 1) -> x + y`. Dropping them produced output that failed to
   parse. (@prql-bot, #6539)
+- A `$` with no parameter name after it, as in `filter id == $`, is now a lexer
+  error rather than compiling to invalid SQL. (@prql-bot, #6536)
+- A table variable that isn't joined into the relation, used as a value in
+  `derive`, `select`, `group`, `sort` or a `case` branch, reports
+  `table variable cannot be used as a scalar value`, as it already did as an
+  operator argument. `derive x = t` previously compiled to the bare name `t`.
+  (@prql-bot, #6525)
 - Joining a pipeline that selects two or more unnamed expressions references its
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the
@@ -149,6 +219,11 @@
 - `first` and `last` respect the window frame: an explicit `window rows:...` was
   previously dropped, and `last` inside `group (sort ...)` returned the current
   row's value rather than the group's last. (@prql-bot, #6435)
+- `date.trunc` on the `sql.mysql` target now raises a compile error rather than
+  emitting `DATE_TRUNC`, which MySQL doesn't have. (@prql-bot, #6434)
+- A `loop` directly inside another `loop`'s step is reported as an error instead
+  of compiling to two recursive CTEs that reference each other, which databases
+  reject. (@prql-bot, #6432)
 - A join is no longer compiled to `INTERSECT ALL` or `EXCEPT ALL` when its
   condition has terms beyond the column equalities, or pairs the columns in a
   different order. Joining `{a, b}` to `{x, y}` on
@@ -173,6 +248,9 @@
   compile error. Separately, a `LIMIT` at or above 2^32 was rendered with
   sqlparser's `long` flag, so `take 5000000000` compiled to
   `LIMIT 5000000000 L`, which no dialect parses. (@prql-bot, #6347)
+- Keep a malformed `\x` or `\u{...}` string escape as written rather than
+  changing the string: `"\x4g"` previously compiled to `'xg'`, and `"\u{}"` to a
+  NUL byte. (@prql-bot, #6383)
 - Report a repeated argument in the `prql` query header as an error rather than
   silently keeping the last one. `prql target:sql.mssql target:sql.postgres`
   previously compiled for Postgres, and a repeated `version` discarded all but
@@ -342,6 +420,9 @@
   hit, so a failure that produces no compiler diagnostic — an unwritable `.sql`
   output path, say — left the watcher running silently and writing nothing.
   (@prql-bot, #6313)
+- Allow a derived column to share its name with the source relation (e.g.
+  `from sales.sales | derive {sales = ...}`), which previously failed to resolve
+  the remaining columns. (@lukapeschke, #6020)
 
 - `prqlc debug annotate` no longer prints a blank line after each line that
   follows the last annotated line, such as trailing comments. (@prql-bot, #6477)
@@ -351,6 +432,22 @@
 
 **Documentation**:
 
+- The book's parameters page states which characters a parameter name can
+  contain, rather than calling it an arbitrary alphanumeric string. (@prql-bot,
+  #6536)
+- The book documents the `.*` wildcard: `rel.*` selects all of a relation's
+  columns, and `this.*` all columns of the current relation, including ones
+  computed earlier in the pipeline. The tutorial's `select` section links to it.
+  (@kevinhongzl, #6475)
+- The literals reference page lists `@2022-12-31T16:54+02:00` and
+  `@2022-12-31T16:54+0200`, not `@2022-12-31T16:54+02`, as timestamps in UTC+2,
+  since a timezone offset must include minutes, and lists `@16:54+02:00` as a
+  valid time with a timezone rather than as invalid. (@prql-bot, #6671)
+- The identifiers reference page describes the `.` lookup operator as retrieving
+  a field from a tuple, rather than a tuple from a field. (@prql-bot, #6646)
+- The Prefect integration page runs the compiled query through
+  `prefect-sqlalchemy`'s `SqlAlchemyConnector` rather than Prefect 1.x's
+  `PostgresExecute`, which current Prefect no longer ships. (@prql-bot, #6629)
 - The Python binding README lists the `display` option of `CompileOptions` and
   marks `color` as deprecated. (@prql-bot, #6460)
 - The JavaScript binding README documents an error's `span` as the
@@ -446,6 +543,8 @@
   (@prql-bot, #6488)
 - The playground's results table shows a NULL timestamp as `null` rather than
   `1970-01-01T00:00:00.000Z`. (@prql-bot, #6489)
+- The playground's results table shows decimal values with their decimal point,
+  such as `1.23` rather than `123`. (@prql-bot, #6675)
 - The playground no longer depends on `web-vitals`. `reportWebVitals` was called
   with no argument, and its body is guarded on that argument being a function —
   so the dynamic `import("web-vitals")` inside it never ran. It was Create React
@@ -455,6 +554,14 @@
 
 **Integrations**:
 
+- The lezer grammar in `grammars/prql-lezer/` now parses the exponent forms the
+  compiler accepts: an uppercase `E`, and a sign on a decimal's exponent.
+  `1.5e-3` previously parsed as `1.5` minus an identifier `e`, and `1E5` as `1`
+  followed by an identifier `E5`. (@prql-bot, #6700)
+- The lezer grammar in `grammars/prql-lezer/` parses a parenthesized pipeline
+  into a call with arguments, such as `derive x = (distance | in 0..20)`, and no
+  longer treats `in` as an infix operator, which PRQL doesn't have. (@prql-bot,
+  #6509)
 - The KSyntaxHighlighting (Kate) grammar in `grammars/KSyntaxHighlighting/` ends
   a raw string at its closing quote, as the compiler does: it no longer treats
   `\'` or `\\` inside `r'...'` as escapes, or `r'''` as a triple-quoted raw
@@ -499,6 +606,11 @@
   character, and its `escape` token covered neither `\\` nor an escaped quote.
   (@prql-bot, #6288)
 
+- The lezer grammar in `grammars/prql-lezer/` now parses the bracketed
+  `case [...]` form documented in the book, and comparisons such as
+  `city == "Calgary" => 0` as a branch condition in either `case [...]` or
+  `case {...}`. (@prql-bot, #6621)
+
 - The lezer grammar in `grammars/prql-lezer/` now parses a triple-quoted string
   containing the quote character, such as `"""I said "hello"!"""`, and a string
   containing an escaped quote, such as `"\"hello\""` — including the f-string
@@ -519,6 +631,10 @@
 
 - [Prism.js](https://prismjs.com/) (v2 branch) has syntax highlighting for PRQL.
   (@vanillajonathan, #6576)
+
+- `prqlc-c` can now be built for `wasm32-unknown-emscripten`. It previously
+  compiled to an empty library on all wasm targets, so C/C++ programs built with
+  Emscripten could not use it. (@ywelsch, #6506)
 
 **Internal changes**:
 

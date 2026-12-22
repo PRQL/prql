@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 
 use itertools::Itertools;
@@ -1109,6 +1109,8 @@ impl Lineage {
                                 }
                             }
                         }
+                        // columns that the previous frame didn't include stay excluded
+                        except.extend(self.prev_excluded(input_id));
                         self.columns.push(LineageColumn::All { input_id, except });
                     }
                 }
@@ -1172,6 +1174,37 @@ impl Lineage {
             target_id,
             target_name,
         });
+    }
+
+    /// Names of the columns of an input that the previous frame excluded and
+    /// doesn't contain as a column of that same input (e.g. a `group` key).
+    /// A derived column that only shares the name doesn't count: the input's
+    /// column stays excluded.
+    fn prev_excluded(&self, input_id: usize) -> HashSet<String> {
+        let input_name = self.find_input(input_id).map(|i| &i.name);
+        let mut excluded = HashSet::new();
+        for col in &self.prev_columns {
+            if let LineageColumn::All {
+                input_id: iid,
+                except,
+            } = col
+            {
+                if *iid == input_id {
+                    excluded.extend(except.iter().cloned());
+                }
+            }
+        }
+        for col in &self.prev_columns {
+            if let LineageColumn::Single {
+                name: Some(name), ..
+            } = col
+            {
+                if input_name.is_some() && name.path.first() == input_name {
+                    excluded.remove(&name.name);
+                }
+            }
+        }
+        excluded
     }
 
     pub fn find_input_by_name(&self, input_name: &str) -> Option<&LineageInput> {

@@ -109,10 +109,13 @@ but we can start with the easy ones...)
 While the core semantics and syntax of the language are now fairly stable, we
 are planning
 [a few major features](https://github.com/PRQL/prql/issues?q=is%3Aopen+is%3Aissue+label%3Amajor-feature+label%3Alanguage-design)
-that will give PRQL the feeling of a real programming language and elevate it in
-[the chomsky hierarchy](https://en.wikipedia.org/wiki/Chomsky_hierarchy).
-Honorable mentions here are recursive CTEs (or rather functions), algebraic type
-system, pre-specified join conditions and regex.
+that will give PRQL the feeling of a real programming language. Honorable
+mentions here are recursive functions, an algebraic type system and
+pre-specified join conditions. Two earlier items have already landed: recursive
+CTEs, as the
+[`loop`](https://prql-lang.org/book/reference/stdlib/transforms/loop.html)
+transform, and regex matching, as the
+[`~=` operator](https://prql-lang.org/book/reference/syntax/operators.html).
 
 Note that these features will probably inflict breaking changes with each minor
 release before we stabilize the 1.0, the first indefinitely supported language
