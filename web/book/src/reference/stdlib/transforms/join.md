@@ -84,9 +84,10 @@ join positions (==emp_no)
 
 An ASOF join matches each row with the _nearest_ row of the other relation, for
 example the latest price at or before each trade. Its condition needs exactly
-one `<`, `<=`, `>` or `>=` comparison, which decides what "nearest" means; any
-other parts, such as `==ticker` below, must match exactly. ASOF joins are
-currently supported for Snowflake:
+one `<`, `<=`, `>` or `>=` comparison, which decides what "nearest" means. It
+can be combined, using `&&`, only with `==` comparisons, such as `==ticker`
+below, which must match exactly. ASOF joins are currently supported for
+Snowflake:
 
 ```prql
 prql target:sql.snowflake

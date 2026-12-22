@@ -3474,7 +3474,8 @@ fn test_join_asof() {
       ASOF JOIN "prices" MATCH_CONDITION ("trades"."traded_at" >= "prices"."priced_at") ON "trades"."ticker" = "prices"."ticker"
     "#);
 
-    // the inequality can be anywhere in the condition, and alone
+    // the inequality can be anywhere in the condition. MATCH_CONDITION has to
+    // name the left table first, so the comparison is flipped when needed.
     assert_snapshot!(compile_with_sql_dialect(r###"
     from trades
     join side:asof prices (this.a == that.a && that.priced_at < this.traded_at && this.b == that.b)
@@ -3484,7 +3485,7 @@ fn test_join_asof() {
       "prices".*
     FROM
       "trades"
-      ASOF JOIN "prices" MATCH_CONDITION ("prices"."priced_at" < "trades"."traded_at") ON "trades"."a" = "prices"."a"
+      ASOF JOIN "prices" MATCH_CONDITION ("trades"."traded_at" > "prices"."priced_at") ON "trades"."a" = "prices"."a"
       AND "trades"."b" = "prices"."b"
     "#);
 
@@ -3499,6 +3500,58 @@ fn test_join_asof() {
       "trades"
       ASOF JOIN "prices" MATCH_CONDITION ("trades"."traded_at" >= "prices"."priced_at")
     "#);
+
+    // flipped with expressions, a computed column and a joined pipeline
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from trades
+    derive cutoff = traded_at - 5
+    join side:asof p=(from prices | filter price > 0) (p.priced_at + 1 <= cutoff)
+    select {trades.ticker, p.price}
+    "###, sql::Dialect::Snowflake).unwrap(), @r#"
+    WITH
+    "table_1" AS (
+      SELECT
+        "ticker",
+        "traded_at" - 5 AS "_expr_0"
+      FROM
+        "trades"
+    ),
+    "table_0" AS (
+      SELECT
+        *
+      FROM
+        "prices"
+      WHERE
+        "price" > 0
+    )
+    SELECT
+      "table_1"."ticker",
+      "table_0"."price"
+    FROM
+      "table_1"
+      ASOF JOIN "table_0" MATCH_CONDITION ("table_1"."_expr_0" >= "table_0"."priced_at" + 1)
+    "#);
+}
+
+#[rstest]
+#[case("this.t < that.t", r#""trades"."t" < "prices"."t""#)]
+#[case("this.t <= that.t", r#""trades"."t" <= "prices"."t""#)]
+#[case("this.t > that.t", r#""trades"."t" > "prices"."t""#)]
+#[case("this.t >= that.t", r#""trades"."t" >= "prices"."t""#)]
+#[case("that.t < this.t", r#""trades"."t" > "prices"."t""#)]
+#[case("that.t <= this.t", r#""trades"."t" >= "prices"."t""#)]
+#[case("that.t > this.t", r#""trades"."t" < "prices"."t""#)]
+#[case("that.t >= this.t", r#""trades"."t" <= "prices"."t""#)]
+fn test_join_asof_left_table_first(#[case] condition: &str, #[case] expected: &str) {
+    let sql = compile_with_sql_dialect(
+        &format!("from trades | join side:asof prices ({condition})"),
+        sql::Dialect::Snowflake,
+    )
+    .unwrap();
+    assert!(
+        sql.contains(&format!("MATCH_CONDITION ({expected})")),
+        "{sql}"
+    );
 }
 
 #[test]
@@ -3534,6 +3587,23 @@ fn test_join_asof_err() {
         assert_eq!(
             err.inner[0].reason,
             "the condition of `side:asof` requires exactly one `<`, `<=`, `>` or `>=` comparison"
+        );
+    }
+
+    // the other parts of the condition can only be equalities
+    for condition in [
+        "this.t >= that.t && this.k != that.k",
+        "this.t >= that.t && (this.a == that.a || this.b == that.b)",
+        "this.t >= that.t && that.k == null",
+    ] {
+        let err = compile_with_sql_dialect(
+            &format!("from trades | join side:asof prices ({condition})"),
+            sql::Dialect::Snowflake,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.inner[0].reason,
+            "the condition of `side:asof` can only combine its `<`, `<=`, `>` or `>=` comparison with `==` comparisons, using `&&`"
         );
     }
 

@@ -12,7 +12,9 @@ use sqlparser::ast::{
 use super::gen_expr::*;
 use super::gen_projection::*;
 use super::operators::translate_operator;
+use super::pq::anchor::CidCollector;
 use super::pq::ast::{Cte, CteKind, RelationExpr, RelationExprKind, SqlRelation, SqlTransform};
+use super::pq::context::{ColumnDecl, RIId};
 use super::{Context, Dialect};
 use crate::debug;
 use crate::ir::pl::{JoinSide, Literal};
@@ -413,6 +415,7 @@ fn translate_join(
     (side, with, filter): (JoinSide, RelationExpr, Expr),
     ctx: &mut Context,
 ) -> Result<Join> {
+    let with_riid = with.riid;
     let relation = translate_relation_expr(with, ctx)?;
 
     let join_operator = match side {
@@ -420,7 +423,7 @@ fn translate_join(
         JoinSide::Left => JoinOperator::LeftOuter(translate_join_on(filter, ctx)?),
         JoinSide::Right => JoinOperator::RightOuter(translate_join_on(filter, ctx)?),
         JoinSide::Full => JoinOperator::FullOuter(translate_join_on(filter, ctx)?),
-        JoinSide::AsOf => translate_asof_join(filter, ctx)?,
+        JoinSide::AsOf => translate_asof_join(filter, with_riid, ctx)?,
     };
 
     Ok(Join {
@@ -435,9 +438,9 @@ fn translate_join_on(filter: Expr, ctx: &mut Context) -> Result<JoinConstraint> 
 }
 
 /// An ASOF join matches each row with the nearest row that satisfies a single
-/// inequality, which goes into `MATCH_CONDITION`. Any other conditions, such as
-/// equalities on a key, go into `ON`.
-fn translate_asof_join(filter: Expr, ctx: &mut Context) -> Result<JoinOperator> {
+/// inequality, which goes into `MATCH_CONDITION`. The other conditions, which
+/// can only be equalities, go into `ON`.
+fn translate_asof_join(filter: Expr, with: RIId, ctx: &mut Context) -> Result<JoinOperator> {
     let span = filter.span;
     if !ctx.dialect.supports_asof_join() {
         return Err(Error::new_simple(
@@ -457,6 +460,14 @@ fn translate_asof_join(filter: Expr, ctx: &mut Context) -> Result<JoinOperator> 
         .with_span(span));
     };
 
+    if let Some(other) = others.iter().find(|expr| !is_equality(expr)) {
+        return Err(Error::new_simple(
+            "the condition of `side:asof` can only combine its `<`, `<=`, `>` or `>=` comparison with `==` comparisons, using `&&`",
+        )
+        .with_span(other.span.or(span)));
+    }
+
+    let match_condition = left_relation_first(match_condition, with, ctx);
     let match_condition = translate_expr(match_condition, ctx)?.into_ast();
     let constraint = match others.into_iter().reduce(|a, b| new_binop(a, "std.and", b)) {
         Some(on) => translate_join_on(on, ctx)?,
@@ -480,6 +491,49 @@ fn conjuncts(expr: Expr) -> Vec<Expr> {
 
 fn is_inequality(operator_name: &str) -> bool {
     matches!(operator_name, "std.lt" | "std.lte" | "std.gt" | "std.gte")
+}
+
+/// Whether the expression compiles to a `=` comparison. A comparison with `null`
+/// doesn't, because it compiles to `IS NULL`.
+fn is_equality(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::Operator { name, args } if name == "std.eq"
+        && !args.iter().any(|arg| arg.kind == ExprKind::Literal(Literal::Null)))
+}
+
+/// `MATCH_CONDITION` has to name the left relation first, so this turns
+/// `that.a < this.b` into `this.b > that.a`. `with` is the joined relation.
+fn left_relation_first(comparison: Expr, with: RIId, ctx: &Context) -> Expr {
+    let ExprKind::Operator { name, mut args } = comparison.kind else {
+        return comparison;
+    };
+    let swapped = match name.as_str() {
+        "std.lt" => "std.gt",
+        "std.lte" => "std.gte",
+        "std.gt" => "std.lt",
+        "std.gte" => "std.lte",
+        _ => unreachable!("only called with inequalities"),
+    };
+    let swap =
+        references_relation(&args[0], with, ctx) && !references_relation(&args[1], with, ctx);
+    let name = if swap {
+        args.reverse();
+        swapped.to_string()
+    } else {
+        name
+    };
+    Expr {
+        kind: ExprKind::Operator { name, args },
+        ..comparison
+    }
+}
+
+fn references_relation(expr: &Expr, relation: RIId, ctx: &Context) -> bool {
+    CidCollector::collect(expr.clone())
+        .iter()
+        .any(|cid| match &ctx.anchor.column_decls[cid] {
+            ColumnDecl::RelationColumn(riid, _, _) => *riid == relation,
+            ColumnDecl::Compute(compute) => references_relation(&compute.expr, relation, ctx),
+        })
 }
 
 fn translate_cte(cte: Cte, ctx: &mut Context) -> Result<(sql_ast::Cte, bool)> {
