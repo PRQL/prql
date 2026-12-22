@@ -703,9 +703,10 @@ pub(super) mod test {
     }
 
     #[test]
-    fn test_sort_by_let_value_reuses_column() {
-        // `sort` reuses the column that already holds a `let` value, rather
-        // than evaluating it again after the aggregation removed its inputs.
+    fn test_let_value_reuses_column() {
+        // A later transform reuses the column that already holds a `let` value,
+        // rather than evaluating it again after the aggregation removed its
+        // inputs.
         assert_snapshot!(crate::tests::compile(r#"
         let day = s"date(ts)"
         from t
@@ -755,6 +756,47 @@ pub(super) mod test {
           a
         ");
 
+        // Selecting or deriving from a `let` group key after the aggregation
+        // refers to the grouped column too.
+        assert_snapshot!(crate::tests::compile(r#"
+        let day = s"date(ts)"
+        from t
+        group {day} (aggregate {n = count this})
+        select {day, n}
+        "#).unwrap(), @"
+        SELECT
+          date(ts),
+          COUNT(*) AS n
+        FROM
+          t
+        GROUP BY
+          date(ts)
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let day = s"date(ts)"
+        from t
+        group {day} (aggregate {n = count this})
+        derive {d = day}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            date(ts) AS _expr_0,
+            COUNT(*) AS n
+          FROM
+            t
+          GROUP BY
+            date(ts)
+        )
+        SELECT
+          _expr_0,
+          n,
+          _expr_0 AS d
+        FROM
+          table_0
+        ");
+
         // ...while two output columns from one value stay two columns.
         assert_snapshot!(crate::tests::compile(r#"
         let x = 5
@@ -776,7 +818,7 @@ pub(super) mod test {
         SELECT
           g,
           k,
-          5 AS m
+          k AS m
         FROM
           table_0
         ORDER BY
