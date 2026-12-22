@@ -229,6 +229,9 @@ module bigquery {
   @{binding_strength=11}
   let div_f = l r -> s"({l} * 1.0 / {r:12})"
 
+  @{binding_strength=100}
+  let mod = l r -> s"MOD({l:0}, {r:0})"
+
   # Mathematical functions
   module math {
     # BigQuery: https://cloud.google.com/bigquery/docs/reference/standard-sql/mathematical_functions
