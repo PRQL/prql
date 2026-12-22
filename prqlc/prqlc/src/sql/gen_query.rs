@@ -450,7 +450,7 @@ fn translate_asof_join(filter: Expr, with: RIId, ctx: &mut Context) -> Result<Jo
     }
 
     let (inequalities, others): (Vec<_>, Vec<_>) = conjuncts(filter).into_iter().partition(
-        |expr| matches!(&expr.kind, ExprKind::Operator { name, .. } if is_inequality(name)),
+        |expr| matches!(&expr.kind, ExprKind::Operator { name, .. } if flip_inequality(name).is_some()),
     );
 
     let Ok([match_condition]) = <[Expr; 1]>::try_from(inequalities) else {
@@ -489,8 +489,16 @@ fn conjuncts(expr: Expr) -> Vec<Expr> {
     }
 }
 
-fn is_inequality(operator_name: &str) -> bool {
-    matches!(operator_name, "std.lt" | "std.lte" | "std.gt" | "std.gte")
+/// The operator that gives the same result with swapped operands, or `None` if
+/// the operator isn't an inequality.
+fn flip_inequality(operator_name: &str) -> Option<&'static str> {
+    match operator_name {
+        "std.lt" => Some("std.gt"),
+        "std.lte" => Some("std.gte"),
+        "std.gt" => Some("std.lt"),
+        "std.gte" => Some("std.lte"),
+        _ => None,
+    }
 }
 
 /// Whether the expression compiles to a `=` comparison. A comparison with `null`
@@ -502,21 +510,21 @@ fn is_equality(expr: &Expr) -> bool {
 
 /// `MATCH_CONDITION` has to name the left relation first, so this turns
 /// `that.a < this.b` into `this.b > that.a`. `with` is the joined relation.
-fn left_relation_first(mut comparison: Expr, with: RIId, ctx: &Context) -> Expr {
-    if let ExprKind::Operator { name, args } = &mut comparison.kind {
-        if references_relation(&args[0], with, ctx) && !references_relation(&args[1], with, ctx) {
+fn left_relation_first(comparison: Expr, with: RIId, ctx: &Context) -> Expr {
+    match comparison.kind {
+        ExprKind::Operator { name, mut args }
+            if references_relation(&args[0], with, ctx)
+                && !references_relation(&args[1], with, ctx) =>
+        {
             args.reverse();
-            *name = match name.as_str() {
-                "std.lt" => "std.gt",
-                "std.lte" => "std.gte",
-                "std.gt" => "std.lt",
-                "std.gte" => "std.lte",
-                other => other,
+            let name = flip_inequality(&name).unwrap_or(&name).to_string();
+            Expr {
+                kind: ExprKind::Operator { name, args },
+                ..comparison
             }
-            .to_string();
         }
+        kind => Expr { kind, ..comparison },
     }
-    comparison
 }
 
 fn references_relation(expr: &Expr, relation: RIId, ctx: &Context) -> bool {
