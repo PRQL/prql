@@ -701,4 +701,86 @@ pub(super) mod test {
           t
         ");
     }
+
+    #[test]
+    fn test_sort_by_let_value_reuses_column() {
+        // `sort` reuses the column that already holds a `let` value, rather
+        // than evaluating it again after the aggregation removed its inputs.
+        assert_snapshot!(crate::tests::compile(r#"
+        let day = s"date(ts)"
+        from t
+        group {day} (aggregate {n = count this})
+        sort day
+        "#).unwrap(), @"
+        SELECT
+          date(ts) AS _expr_0,
+          COUNT(*) AS n
+        FROM
+          t
+        GROUP BY
+          date(ts)
+        ORDER BY
+          _expr_0
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let total = s"SUM(v)"
+        from t
+        group {g} (aggregate {a = total})
+        sort {-total}
+        "#).unwrap(), @"
+        SELECT
+          g,
+          SUM(v) AS a
+        FROM
+          t
+        GROUP BY
+          g
+        ORDER BY
+          a DESC
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let rnd = s"RANDOM()"
+        from t
+        derive {a = rnd}
+        sort rnd
+        "#).unwrap(), @"
+        SELECT
+          *,
+          RANDOM() AS a
+        FROM
+          t
+        ORDER BY
+          a
+        ");
+
+        // ...while two output columns from one value stay two columns.
+        assert_snapshot!(crate::tests::compile(r#"
+        let x = 5
+        from t
+        group {g} (aggregate {k = x})
+        derive {m = x}
+        sort x
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            g,
+            5 AS k
+          FROM
+            t
+          GROUP BY
+            g
+        )
+        SELECT
+          g,
+          k,
+          5 AS m
+        FROM
+          table_0
+        ORDER BY
+          k
+        ");
+    }
 }

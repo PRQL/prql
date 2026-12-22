@@ -17,6 +17,13 @@ pub struct RootModule {
     pub module: Module,
 
     pub span_map: HashMap<usize, Span>,
+
+    /// Maps the id of each reference to a `let` value (or to a function
+    /// parameter) to the id of the expression it refers to. Every reference
+    /// is its own node, so that two references can be two columns; lowering
+    /// uses this map to let `sort` reuse a column that already holds the value.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub value_refs: HashMap<usize, usize>,
 }
 
 #[derive(Default, PartialEq, Serialize, Deserialize, Clone)]

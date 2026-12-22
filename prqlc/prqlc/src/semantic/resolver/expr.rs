@@ -177,7 +177,12 @@ impl pl::PlFold for Resolver<'_> {
                             // lowering would keep only the last of them. A
                             // relation keeps its id: its lineage refers to it.
                             if expr.lineage.is_none() {
-                                expr.id = None;
+                                if let Some(target) = expr.id.take() {
+                                    let origin = (self.root_mod.value_refs.get(&target))
+                                        .copied()
+                                        .unwrap_or(target);
+                                    self.root_mod.value_refs.insert(id, origin);
+                                }
                             }
                             expr
                         }

@@ -208,6 +208,10 @@ struct Lowerer {
     /// describes what has certain id has been lowered to
     node_mapping: HashMap<usize, LoweredTarget>,
 
+    /// The first column computed for each `let` value, keyed by the id in
+    /// [RootModule::value_refs], so `sort` can reuse it.
+    value_columns: HashMap<usize, CId>,
+
     /// mapping from [Ident] of [crate::pr::TableDef] into [TId]s
     table_mapping: HashMap<Ident, TId>,
 
@@ -241,6 +245,7 @@ impl Lowerer {
             tid: IdGenerator::new(),
 
             node_mapping: HashMap::new(),
+            value_columns: HashMap::new(),
             table_mapping: HashMap::new(),
 
             window: None,
@@ -703,7 +708,16 @@ impl Lowerer {
     fn lower_sorts(&mut self, by: Vec<ColumnSort<Box<pl::Expr>>>) -> Result<Vec<ColumnSort<CId>>> {
         by.into_iter()
             .map(|ColumnSort { column, direction }| {
-                let column = self.declare_as_column(*column, false)?;
+                // Sorting by a `let` value reuses a column that already holds
+                // it, rather than evaluating the expression again.
+                let reused = (column.id)
+                    .and_then(|id| self.root_mod.value_refs.get(&id))
+                    .and_then(|origin| self.value_columns.get(origin))
+                    .copied();
+                let column = match reused {
+                    Some(cid) => cid,
+                    None => self.declare_as_column(*column, false)?,
+                };
                 Ok(ColumnSort { direction, column })
             })
             .try_collect()
@@ -889,6 +903,7 @@ impl Lowerer {
         if let rq::ExprKind::ColumnRef(cid) = &expr.kind {
             if !needs_window && (!has_alias || alias == alias_for) {
                 self.node_mapping.insert(id, LoweredTarget::Compute(*cid));
+                self.record_value_column(id, *cid);
                 return Ok(*cid);
             }
         }
@@ -909,9 +924,16 @@ impl Lowerer {
             is_aggregation,
         };
         self.node_mapping.insert(id, LoweredTarget::Compute(cid));
+        self.record_value_column(id, cid);
 
         self.pipeline.push(Transform::Compute(compute));
         Ok(cid)
+    }
+
+    fn record_value_column(&mut self, id: usize, cid: CId) {
+        if let Some(origin) = self.root_mod.value_refs.get(&id) {
+            self.value_columns.entry(*origin).or_insert(cid);
+        }
     }
 
     fn lower_expr(&mut self, expr: pl::Expr) -> Result<rq::Expr> {
