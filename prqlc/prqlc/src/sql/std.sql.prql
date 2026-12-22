@@ -232,8 +232,8 @@ module bigquery {
   # Mathematical functions
   module math {
     # BigQuery: https://cloud.google.com/bigquery/docs/reference/standard-sql/mathematical_functions
-    let degrees = column -> s"({column:0} * 180 / PI())"
-    let radians = column -> s"({column:0} * PI() / 180)"
+    let degrees = column -> s"({column:11} * 180 / PI())"
+    let radians = column -> s"({column:11} * PI() / 180)"
   }
 
   module date {
