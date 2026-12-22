@@ -502,29 +502,21 @@ fn is_equality(expr: &Expr) -> bool {
 
 /// `MATCH_CONDITION` has to name the left relation first, so this turns
 /// `that.a < this.b` into `this.b > that.a`. `with` is the joined relation.
-fn left_relation_first(comparison: Expr, with: RIId, ctx: &Context) -> Expr {
-    let ExprKind::Operator { name, mut args } = comparison.kind else {
-        return comparison;
-    };
-    let swapped = match name.as_str() {
-        "std.lt" => "std.gt",
-        "std.lte" => "std.gte",
-        "std.gt" => "std.lt",
-        "std.gte" => "std.lte",
-        _ => unreachable!("only called with inequalities"),
-    };
-    let swap =
-        references_relation(&args[0], with, ctx) && !references_relation(&args[1], with, ctx);
-    let name = if swap {
-        args.reverse();
-        swapped.to_string()
-    } else {
-        name
-    };
-    Expr {
-        kind: ExprKind::Operator { name, args },
-        ..comparison
+fn left_relation_first(mut comparison: Expr, with: RIId, ctx: &Context) -> Expr {
+    if let ExprKind::Operator { name, args } = &mut comparison.kind {
+        if references_relation(&args[0], with, ctx) && !references_relation(&args[1], with, ctx) {
+            args.reverse();
+            *name = match name.as_str() {
+                "std.lt" => "std.gt",
+                "std.lte" => "std.gte",
+                "std.gt" => "std.lt",
+                "std.gte" => "std.lte",
+                other => other,
+            }
+            .to_string();
+        }
     }
+    comparison
 }
 
 fn references_relation(expr: &Expr, relation: RIId, ctx: &Context) -> bool {
