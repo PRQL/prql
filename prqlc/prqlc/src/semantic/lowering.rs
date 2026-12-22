@@ -208,15 +208,10 @@ struct Lowerer {
     /// describes what has certain id has been lowered to
     node_mapping: HashMap<usize, LoweredTarget>,
 
-    /// The first column computed for each `let` value by an earlier transform
-    /// of the relation being lowered, keyed by the id in
-    /// [RootModule::value_refs], so later references can reuse it.
+    /// The first column computed for each `let` value in the relation being
+    /// lowered, keyed by the id in [RootModule::value_refs], so that a later
+    /// column of the same value can reuse it.
     value_columns: HashMap<usize, CId>,
-
-    /// Columns computed for `let` values by the transform being lowered. They
-    /// join [Self::value_columns] once it is done, so an aggregate doesn't
-    /// refer to a column it computes itself.
-    pending_value_columns: HashMap<usize, CId>,
 
     /// mapping from [Ident] of [crate::pr::TableDef] into [TId]s
     table_mapping: HashMap<Ident, TId>,
@@ -252,7 +247,6 @@ impl Lowerer {
 
             node_mapping: HashMap::new(),
             value_columns: HashMap::new(),
-            pending_value_columns: HashMap::new(),
             table_mapping: HashMap::new(),
 
             window: None,
@@ -574,7 +568,6 @@ impl Lowerer {
         let prev_pipeline = self.pipeline.drain(..).collect_vec();
         // A column computed in another relation is not in scope here.
         let prev_value_columns = std::mem::take(&mut self.value_columns);
-        let prev_pending_value_columns = std::mem::take(&mut self.pending_value_columns);
 
         self.lower_pipeline(expr, None)?;
 
@@ -583,7 +576,6 @@ impl Lowerer {
 
         self.pipeline = prev_pipeline;
         self.value_columns = prev_value_columns;
-        self.pending_value_columns = prev_pending_value_columns;
 
         let relation = rq::Relation {
             kind: rq::RelationKind::Pipeline(transforms),
@@ -705,10 +697,6 @@ impl Lowerer {
             ),
         }
         self.window = None;
-
-        for (origin, cid) in self.pending_value_columns.drain() {
-            self.value_columns.entry(origin).or_insert(cid);
-        }
 
         // result is stored in self.pipeline
         Ok(())
@@ -894,7 +882,7 @@ impl Lowerer {
         // copy metadata before lowering
         let alias = expr_ast.alias.clone();
         let has_alias = alias.is_some();
-        let needs_window = expr_ast.needs_window;
+        let mut needs_window = expr_ast.needs_window;
         expr_ast.needs_window = false;
         let alias_for = if has_alias {
             expr_ast.kind.as_ident().map(|x| x.name.clone())
@@ -903,8 +891,30 @@ impl Lowerer {
         };
         let id = expr_ast.id.unwrap();
 
+        // A column of a `let` value that this relation already computed
+        // refers to that column rather than evaluating the expression again:
+        // after an aggregation, its inputs are no longer in scope. An
+        // aggregation always evaluates its own expression, and so does a
+        // reference nested inside a larger expression (a filter, arithmetic,
+        // a `take` range), since the earlier column may no longer hold the
+        // value by then (after an `append` or a `loop`, say).
+        let reused = (!is_aggregation)
+            .then(|| self.root_mod.value_refs.get(&id))
+            .flatten()
+            .and_then(|origin| self.value_columns.get(origin))
+            .copied();
+
         // lower
-        let expr = self.lower_expr(expr_ast)?;
+        let expr = if let Some(cid) = reused {
+            needs_window = false;
+            let span = expr_ast.span;
+            rq::Expr {
+                kind: rq::ExprKind::ColumnRef(cid),
+                span,
+            }
+        } else {
+            self.lower_expr(expr_ast)?
+        };
 
         // don't create new ColumnDef if expr is just a ColumnRef with no renaming
         if let rq::ExprKind::ColumnRef(cid) = &expr.kind {
@@ -939,7 +949,7 @@ impl Lowerer {
 
     fn record_value_column(&mut self, id: usize, cid: CId) {
         if let Some(origin) = self.root_mod.value_refs.get(&id) {
-            self.pending_value_columns.entry(*origin).or_insert(cid);
+            self.value_columns.entry(*origin).or_insert(cid);
         }
     }
 
@@ -951,17 +961,6 @@ impl Lowerer {
             let cid = self.declare_as_column(expr, false)?;
 
             let kind = rq::ExprKind::ColumnRef(cid);
-            return Ok(rq::Expr { kind, span });
-        }
-
-        // A reference to a `let` value that this relation already computed
-        // refers to that column, rather than evaluating the expression again:
-        // after an aggregation, its inputs are no longer in scope.
-        if let Some(cid) = (expr.id)
-            .and_then(|id| self.root_mod.value_refs.get(&id))
-            .and_then(|origin| self.value_columns.get(origin))
-        {
-            let kind = rq::ExprKind::ColumnRef(*cid);
             return Ok(rq::Expr { kind, span });
         }
 
