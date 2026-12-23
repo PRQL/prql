@@ -9613,3 +9613,21 @@ fn test_sqlite_math_log_parenthesized_in_f_string() {
       x
     ");
 }
+
+#[test]
+fn test_bigquery_mod() {
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    select {
+        g = x % (y + 1),
+        h = (x + 1) % 2 * 3,
+    }
+    "###, sql::Dialect::BigQuery
+    ).unwrap(), @"
+    SELECT
+      MOD(x, y + 1) AS g,
+      MOD(x + 1, 2) * 3 AS h
+    FROM
+      t
+    ");
+}
