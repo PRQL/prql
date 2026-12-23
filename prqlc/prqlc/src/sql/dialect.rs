@@ -726,7 +726,8 @@ impl DialectHandler for BigQueryDialect {
             Item::Fixed(Fixed::LongWeekdayName) => "%A".to_string(),
             Item::Fixed(Fixed::UpperAmPm) => "%p".to_string(),
             Item::Fixed(Fixed::RFC3339) => "%Y-%m-%dT%H:%M:%S%Ez".to_string(),
-            Item::Literal(literal) => literal.replace('\'', "''").replace('%', "%%"),
+            // Quotes are escaped along with the rest of the literal in `translate_literal`
+            Item::Literal(literal) => literal.replace('%', "%%"),
             Item::Space(spaces) => spaces.to_string(),
             item => return Err(unsupported_format_specifier(&item, "BigQuery")),
         })
@@ -991,8 +992,8 @@ mod tests {
         let bq = BigQueryDialect;
         assert_snapshot!(bq.translate_chrono_item(Item::Literal("-")).unwrap(), @"-");
         assert_snapshot!(bq.translate_chrono_item(Item::Literal("/")).unwrap(), @"/");
-        // Single quotes are escaped by doubling
-        assert_snapshot!(bq.translate_chrono_item(Item::Literal("'")).unwrap(), @"''");
+        // Single quotes are escaped later, when the format is written as a SQL literal
+        assert_snapshot!(bq.translate_chrono_item(Item::Literal("'")).unwrap(), @"'");
         // Percent signs are escaped by doubling
         assert_snapshot!(bq.translate_chrono_item(Item::Literal("%")).unwrap(), @"%%");
     }

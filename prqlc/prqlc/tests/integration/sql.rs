@@ -420,6 +420,47 @@ fn date_to_text_bigquery_rfc3339() {
     ");
 }
 
+/// BigQuery doesn't read `''` as an escaped quote; it only accepts `\'`.
+#[test]
+fn single_quotes_bigquery() {
+    let query = r#"
+    from [{d = @2021-01-01, s = "it's"}]
+    select {
+      one = "a'b",
+      two = "a''b",
+      last = "ab'",
+      escaped = r"a\'b",
+      after_backslashes = r"a\\'b",
+      text = (d | date.to_text "%H o'clock"),
+    }"#;
+
+    assert_snapshot!(compile_with_sql_dialect(query, sql::Dialect::BigQuery).unwrap(), @r"
+    WITH
+    table_0 AS (
+      SELECT
+        DATE '2021-01-01' AS d, 'it\'s' AS s)
+    SELECT
+      'a\'b' AS one,
+      'a\'\'b' AS two,
+      'ab\'' AS `last`,
+      'a\'b' AS escaped,
+      'a\\\'b' AS after_backslashes,
+      FORMAT_TIMESTAMP('%H o\'clock', CAST(d AS TIMESTAMP)) AS text
+    FROM
+      table_0
+    ");
+}
+
+#[test]
+fn single_quotes_generic() {
+    assert_snapshot!(compile(r#"from foo | select {a = "a'b"}"#).unwrap(), @r"
+    SELECT
+      'a''b' AS a
+    FROM
+      foo
+    ");
+}
+
 /// The dialect forms are documented in
 /// `web/book/src/reference/stdlib/date.md`, so each row of that table needs a
 /// case here — except Snowflake, which `date_trunc_snowflake` covers.
