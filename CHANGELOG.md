@@ -39,8 +39,7 @@
 - On DuckDB, `remove` and `intersect` now compile when the input columns are
   unknown. With known columns, they now match duplicates one-for-one. For three
   copies on the left and two on the right, `remove` returns one instead of zero
-  and `intersect` returns two instead of six.
-  (@1akashkalita, #6712)
+  and `intersect` returns two instead of six. (@1akashkalita, #6712)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
