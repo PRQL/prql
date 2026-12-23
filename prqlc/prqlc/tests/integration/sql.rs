@@ -860,16 +860,20 @@ fn test_duckdb_set_operations() {
     .unwrap();
 
     for (transform, expected) in [("remove", vec![1, 2]), ("intersect", vec![1, 1])] {
-        let query = format!("from lhs | {transform} rhs");
-        let sql = compile_with_sql_dialect(&query, sql::Dialect::DuckDb).unwrap();
-        let mut stmt = db.prepare(&sql).unwrap();
-        let mut rows = stmt
-            .query_map([], |row| row.get::<_, i32>(0))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        rows.sort_unstable();
-        assert_eq!(rows, expected, "{transform}");
+        for query in [
+            format!("from lhs | {transform} rhs"),
+            format!("from lhs | select {{x}} | {transform} (from rhs | select {{x}})"),
+        ] {
+            let sql = compile_with_sql_dialect(&query, sql::Dialect::DuckDb).unwrap();
+            let mut stmt = db.prepare(&sql).unwrap();
+            let mut rows = stmt
+                .query_map([], |row| row.get::<_, i32>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            rows.sort_unstable();
+            assert_eq!(rows, expected, "{query}");
+        }
     }
 }
 
