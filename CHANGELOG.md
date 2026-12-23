@@ -36,6 +36,8 @@
 
 **Fixes**:
 
+- Single quotes in strings are escaped as `\'` rather than `''` on the
+  `sql.bigquery` target, as BigQuery requires. (@Ali-Karaki, #6717)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
