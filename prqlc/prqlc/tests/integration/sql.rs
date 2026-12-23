@@ -849,6 +849,30 @@ fn test_remove_03() {
     );
 }
 
+#[cfg(feature = "test-dbs")]
+#[test]
+fn test_duckdb_set_operations() {
+    let db = duckdb::Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE lhs AS SELECT * FROM (VALUES (1), (1), (1), (2)) t(x);
+         CREATE TABLE rhs AS SELECT * FROM (VALUES (1), (1)) t(x);",
+    )
+    .unwrap();
+
+    for (transform, expected) in [("remove", vec![1, 2]), ("intersect", vec![1, 1])] {
+        let query = format!("from lhs | {transform} rhs");
+        let sql = compile_with_sql_dialect(&query, sql::Dialect::DuckDb).unwrap();
+        let mut stmt = db.prepare(&sql).unwrap();
+        let mut rows = stmt
+            .query_map([], |row| row.get::<_, i32>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        rows.sort_unstable();
+        assert_eq!(rows, expected, "{transform}");
+    }
+}
+
 #[test]
 fn test_remove_04() {
     assert_snapshot!(compile(r#"
