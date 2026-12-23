@@ -13,7 +13,7 @@ defmodule PRQL.MixProject do
       docs: [
         # The main page in the docs
         main: "readme",
-        logo: "../website/static/img/icon.svg",
+        logo: "../../../web/website/static/img/icon.svg",
         extras: ["README.md"]
       ]
     ]

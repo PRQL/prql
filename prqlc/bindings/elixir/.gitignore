@@ -20,7 +20,7 @@ erl_crash.dump
 *.ez
 
 # Ignore package tarball (built via "mix hex.build").
-prql_elixir-*.tar
+prql-*.tar
 
 # Temporary files, for example, from tests.
 /tmp/
