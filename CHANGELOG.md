@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- `math.degrees` and `math.radians` parenthesize their argument on the
+  `sql.bigquery` target, so `math.degrees (a + b)` is no longer computed as
+  `a + b * 180 / PI()`. (@basil-k-aji-dev, #6707)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`

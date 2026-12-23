@@ -9613,3 +9613,23 @@ fn test_sqlite_math_log_parenthesized_in_f_string() {
       x
     ");
 }
+
+#[test]
+fn test_bigquery_degrees_radians() {
+    assert_snapshot!(compile_with_sql_dialect(r###"
+    from t
+    select {
+        d = math.degrees (x + y),
+        r = math.radians (x - y),
+        e = math.degrees x,
+    }
+    "###, sql::Dialect::BigQuery
+    ).unwrap(), @"
+    SELECT
+      ((x + y) * 180 / PI()) AS d,
+      ((x - y) * PI() / 180) AS r,
+      (x * 180 / PI()) AS e
+    FROM
+      t
+    ");
+}
