@@ -427,8 +427,8 @@
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
 - Keep the columns of both sides aligned when `append`, `intersect` or `remove`
-  follows an `aggregate`. The second side could lose columns or get them in
-  the wrong order. (@AurkoDatta, #6718)
+  follows an `aggregate`. The second side could lose columns or get them in the
+  wrong order. (@AurkoDatta, #6718)
 
 **Documentation**:
 
