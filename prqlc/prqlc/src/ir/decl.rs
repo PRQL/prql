@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 
 use enum_as_inner::EnumAsInner;
@@ -17,6 +17,11 @@ pub struct RootModule {
     pub module: Module,
 
     pub span_map: HashMap<usize, Span>,
+
+    /// Variables that were referenced, with the ids of the resulting expressions.
+    /// Used only to explain errors.
+    #[serde(skip)]
+    pub variable_refs: HashSet<(usize, pl::Ident)>,
 }
 
 #[derive(Default, PartialEq, Serialize, Deserialize, Clone)]

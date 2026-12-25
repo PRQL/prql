@@ -470,11 +470,12 @@ impl RootModule {
             })
             .collect();
 
-        let variable = (self.module.as_decls().into_iter())
-            .filter_map(|(ident, decl)| Some((ident, decl.kind.as_expr()?.id?)))
-            .filter(|(_, id)| unnamed.contains(id))
-            .filter(|(ident, _)| column.is_none_or(|column| column == ident.name))
-            .map(|(ident, _)| ident)
+        let variable = (self.variable_refs.iter())
+            .filter(|(id, _)| unnamed.contains(id))
+            .map(|(_, ident)| ident)
+            .filter(|ident| column.is_none_or(|column| column == ident.name))
+            // leaves out function parameters, which are out of scope by now
+            .filter(|ident| self.module.get(ident).is_some())
             .min()?;
         Some(format!(
             "in `{}`, `{variable}` refers to a variable; `this.{name}` would refer to a column, and `{name} = {variable}` would name the variable's value",

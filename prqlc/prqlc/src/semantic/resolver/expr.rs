@@ -94,6 +94,7 @@ impl pl::PlFold for Resolver<'_> {
 
         log::trace!("folding expr [{id:?}] {node:?}");
 
+        let mut variable = None;
         let r = match node.kind {
             pl::ExprKind::Ident(ident) => {
                 log::debug!("resolving ident {ident}...");
@@ -112,6 +113,9 @@ impl pl::PlFold for Resolver<'_> {
                 log::debug!("... resolved to {fq_ident}");
                 let entry = self.root_mod.module.get(&fq_ident).unwrap();
                 log::debug!("... which is {entry}");
+                if entry.kind.as_expr().is_some_and(|e| !e.kind.is_func()) {
+                    variable = Some(fq_ident.clone());
+                }
 
                 match &entry.kind {
                     DeclKind::Infer(_) => pl::Expr {
@@ -279,7 +283,11 @@ impl pl::PlFold for Resolver<'_> {
                 ..node
             },
         };
-        self.finish_expr_resolve(r, id, alias, span)
+        let r = self.finish_expr_resolve(r, id, alias, span)?;
+        if let (Some(variable), Some(id)) = (variable, r.id) {
+            self.root_mod.variable_refs.insert((id, variable));
+        }
+        Ok(r)
     }
 }
 
