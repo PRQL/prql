@@ -1746,6 +1746,65 @@ mod tests {
           INNER JOIN table_0 ON t.id = table_0.id
         ");
 
+        // a relation that another relation reads keeps only the last column of
+        // each name, so the join reads `b.id` rather than a shifted column
+        assert_snapshot!(compile(r#"
+        from v
+        join j = (
+          from t
+          select {id, x}
+          join b = (from u | select {id, z}) (==id)
+          select {t.id, b.id, b.z}
+        ) (v.id == j.id)
+        select {v.w, j.id}
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            z
+          FROM
+            u
+        ),
+        table_0 AS (
+          SELECT
+            t.id AS _expr_0,
+            table_1.id,
+            table_1.z
+          FROM
+            t
+            INNER JOIN table_1 ON t.id = table_1.id
+        )
+        SELECT
+          v.w,
+          table_0.id
+        FROM
+          v
+          INNER JOIN table_0 ON v.id = table_0.id
+        ");
+
+        // likewise for a `let` relation
+        assert_snapshot!(compile(r#"
+        let j = (from t | join side:left b = u (==id) | select {t.id, b.id, b.z})
+        from j | select {id, z}
+        "#).unwrap(), @"
+        WITH
+        j AS (
+          SELECT
+            t.id AS _expr_0,
+            b.id,
+            b.z
+          FROM
+            t
+            LEFT OUTER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          id,
+          z
+        FROM
+          j
+        ");
+
         // an unqualified reference to the shared name is ambiguous, as it is
         // directly after the join
         assert_snapshot!(

@@ -631,7 +631,7 @@ pub(super) mod test {
         WITH
         t AS (
           SELECT
-            x.a,
+            x.a AS _expr_0,
             y.*
           FROM
             x
