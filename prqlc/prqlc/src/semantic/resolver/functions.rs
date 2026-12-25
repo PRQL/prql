@@ -226,6 +226,14 @@ impl Resolver<'_> {
         let mut partial_application_position = None;
 
         let func_name = &closure.name_hint;
+        let takes_scalars = matches!(
+            &closure.body.kind,
+            ExprKind::Internal(name) if name.starts_with("std.")
+                || matches!(name.as_str(), "sort" | "filter" | "join" | "in")
+        );
+        // `sort rel` sorts by all columns of `rel`; only in `sort {rel}` must it
+        // be a scalar
+        let is_sort = matches!(&closure.body.kind, ExprKind::Internal(name) if name == "sort");
 
         let (relations, other): (Vec<_>, Vec<_>) = zip(&closure.params, to_resolve.args)
             .enumerate()
@@ -254,7 +262,7 @@ impl Resolver<'_> {
                 // just fold the argument alone
                 if partial_application_position.is_none() {
                     arg = self
-                        .fold_and_type_check(arg, param, func_name)?
+                        .fold_and_type_check(arg, param, func_name, false)?
                         .unwrap_or_else(|a| {
                             partial_application_position = Some(index);
                             a
@@ -321,7 +329,10 @@ impl Resolver<'_> {
                     let mut fields_new = Vec::with_capacity(fields.len());
                     self.in_flight_tuple_aliases.push(Vec::new());
                     for field in fields {
-                        let field = self.fold_within_namespace(field, param)?;
+                        let mut field = self.fold_within_namespace(field, param)?;
+                        if takes_scalars {
+                            field = self.column_of_input_ref(field)?;
+                        }
 
                         // add aliased columns into scope
                         if let Some(alias) = field.alias.clone() {
@@ -342,7 +353,7 @@ impl Resolver<'_> {
                 }
 
                 arg = self
-                    .fold_and_type_check(arg, param, func_name)?
+                    .fold_and_type_check(arg, param, func_name, takes_scalars && !is_sort)?
                     .unwrap_or_else(|a| {
                         partial_application_position = Some(index);
                         a
@@ -374,8 +385,12 @@ impl Resolver<'_> {
         arg: Expr,
         param: &FuncParam,
         func_name: &Option<Ident>,
+        is_scalar: bool,
     ) -> Result<Result<Expr, Expr>> {
         let mut arg = self.fold_within_namespace(arg, param)?;
+        if is_scalar {
+            arg = self.column_of_input_ref(arg)?;
+        }
 
         // don't validate types of unresolved exprs
         if arg.id.is_some() {

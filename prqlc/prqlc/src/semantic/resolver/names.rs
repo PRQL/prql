@@ -4,7 +4,7 @@ use itertools::Itertools;
 
 use super::Resolver;
 use crate::ir::decl::{Decl, DeclKind, Module};
-use crate::ir::pl::{Expr, ExprKind};
+use crate::ir::pl::{Expr, ExprKind, PlFold};
 use crate::pr::Ident;
 use crate::pr::TyKind;
 use crate::semantic::{NS_INFER, NS_INFER_MODULE, NS_SELF, NS_SHADOWING_COL, NS_THAT, NS_THIS};
@@ -173,6 +173,52 @@ impl Resolver<'_> {
                 format!("Unknown name `{}`", ident).to_string(),
             )),
             Err(Some(msg)) => Err(msg),
+        }
+    }
+
+    /// Resolves a reference to a whole pipeline input as the column of the same
+    /// name, for places that take a scalar: in `from status | sort {status}`,
+    /// `status` can only be a column. Any other expression is returned as it is,
+    /// as is the reference when no input has such a column, and the input itself
+    /// is known not to.
+    pub(super) fn column_of_input_ref(&mut self, expr: Expr) -> Result<Expr> {
+        // `this.status._self`; a bare `this` has no name to look for
+        let input = expr.id.and_then(|id| self.input_refs.get(&id));
+        let Some([frame, name]) = input.map(|i| i.path.as_slice()) else {
+            return Ok(expr);
+        };
+        let column = Ident::from_path(vec![frame.clone(), name.clone()]);
+
+        // Look within the inputs, since looking up `this.status` itself finds
+        // the input again.
+        let module = &self.root_mod.module;
+        let Some(DeclKind::Module(frame)) = module.names.get(frame).map(|d| &d.kind) else {
+            return Ok(expr);
+        };
+        let known: HashSet<Ident> = (frame.redirects.iter())
+            .flat_map(|input| frame.lookup(&(input.clone() + Ident::from_name(name))))
+            .map(|ident| Ident::from_name(&column.path[0]) + ident)
+            .collect();
+
+        let resolved = match known.len() {
+            0 if frame
+                .get(&Ident::from_path(vec![name.as_str(), NS_INFER]))
+                .is_some() =>
+            {
+                self.resolve_ident_fallback(&column, NS_INFER)
+            }
+            0 => Err(None),
+            1 => Ok(known.into_iter().next().unwrap()),
+            _ => Err(Some(ambiguous_error(known, None))),
+        };
+        match resolved {
+            Ok(fq_ident) => self.fold_expr(Expr {
+                alias: expr.alias,
+                span: expr.span,
+                ..Expr::new(fq_ident)
+            }),
+            Err(None) => Ok(expr),
+            Err(Some(error)) => Err(error.with_span(expr.span)),
         }
     }
 
@@ -465,6 +511,191 @@ mod tests {
           1
         FROM
           t
+        ");
+    }
+
+    // A name that is both an input and a column is the column wherever only a
+    // scalar fits (#6065).
+    #[test]
+    fn test_column_named_like_its_relation() {
+        assert_snapshot!(crate::tests::compile(
+            "from status | sort {this.status, -status}"
+        ).unwrap(), @"
+        SELECT
+          *
+        FROM
+          status
+        ORDER BY
+          status,
+          status DESC
+        ");
+
+        assert_snapshot!(crate::tests::compile(
+            "from status | filter status > 3 | derive {
+              next = status + 1,
+              kind = case [this.status == 4 => 'four', true => status],
+              label = f'status {status}',
+            }"
+        ).unwrap(), @"
+        SELECT
+          *,
+          status + 1 AS next,
+          CASE
+            WHEN status = 4 THEN 'four'
+            ELSE status
+          END AS kind,
+          CONCAT('status ', status) AS label
+        FROM
+          status
+        WHERE
+          status > 3
+        ");
+
+        assert_snapshot!(crate::tests::compile(
+            "from status | group {id} (aggregate {total = sum status})"
+        ).unwrap(), @"
+        SELECT
+          id,
+          COALESCE(SUM(status), 0) AS total
+        FROM
+          status
+        GROUP BY
+          id
+        ");
+
+        // each side of a join condition looks in its own inputs
+        assert_snapshot!(crate::tests::compile(
+            "from orders | join status (==status) | select {orders.id}"
+        ).unwrap(), @"
+        SELECT
+          orders.id
+        FROM
+          orders
+          INNER JOIN status ON orders.status = status.status
+        ");
+    }
+
+    #[test]
+    fn test_column_named_like_its_relation_known_columns() {
+        // the column can belong to an input other than the one it is named after
+        assert_snapshot!(crate::tests::compile(
+            "
+            from orders
+            select {id, status}
+            join status = (from s | select {id, label}) (==id)
+            sort {status}
+            select {orders.id, status.label}
+            "
+        ).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            label
+          FROM
+            s
+        ),
+        table_1 AS (
+          SELECT
+            orders.id,
+            table_0.label,
+            orders.status
+          FROM
+            orders
+            INNER JOIN table_0 ON orders.id = table_0.id
+        )
+        SELECT
+          id,
+          label
+        FROM
+          table_1
+        ORDER BY
+          status
+        ");
+
+        // ... and any of several inputs might have it
+        assert_snapshot!(crate::tests::compile(
+            "from orders | join status (==id) | sort {status}"
+        ).unwrap_err(), @"
+        Error:
+           ╭─[ :1:42 ]
+           │
+         1 │ from orders | join status (==id) | sort {status}
+           │                                          ───┬──
+           │                                             ╰──── Ambiguous name
+           │
+           │ Help: could be any of: orders.status, status.status
+        ───╯
+        ");
+
+        // `status` has no such column, so it isn't one that `orders` might have
+        assert_snapshot!(crate::tests::compile(
+            "from orders | join status = (from s | select {id, label}) (==id) | sort {status}"
+        ).unwrap_err(), @"
+        Error:
+           ╭─[ :1:74 ]
+           │
+         1 │ from orders | join status = (from s | select {id, label}) (==id) | sort {status}
+           │                                                                          ───┬──
+           │                                                                             ╰──── table instance cannot be referenced directly
+           │
+           │ Help: column name might be missing?
+        ───╯
+        ");
+
+        // no input has such a column
+        assert_snapshot!(crate::tests::compile(
+            "from status | select {id} | sort {status}"
+        ).unwrap_err(), @"
+        Error:
+           ╭─[ :1:35 ]
+           │
+         1 │ from status | select {id} | sort {status}
+           │                                   ───┬──
+           │                                      ╰──── table instance cannot be referenced directly
+           │
+           │ Help: column name might be missing?
+        ───╯
+        ");
+    }
+
+    // Where a relation fits, the name is still the relation.
+    #[test]
+    fn test_relation_named_like_its_column() {
+        assert_snapshot!(crate::tests::compile(
+            "from status | join b (==id) | select {status}"
+        ).unwrap(), @"
+        SELECT
+          status.*
+        FROM
+          status
+          INNER JOIN b ON status.id = b.id
+        ");
+
+        // without braces, `sort` takes all columns of the relation
+        assert_snapshot!(crate::tests::compile(
+            "from status | select {status.id, status.status} | sort status"
+        ).unwrap(), @"
+        SELECT
+          id,
+          status
+        FROM
+          status
+        ORDER BY
+          id,
+          status
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from status | select {status.id, status.status} | sort (tuple_map (c -> -c) status)"
+        ).unwrap(), @"
+        SELECT
+          id,
+          status
+        FROM
+          status
+        ORDER BY
+          id DESC,
+          status DESC
         ");
     }
 }
