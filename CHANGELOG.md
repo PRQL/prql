@@ -36,6 +36,10 @@
 
 **Fixes**:
 
+- `append` after a `group` or a `select !{...}` no longer reports
+  `cannot combine relations with different numbers of columns` when both sides
+  have the same columns: the remaining columns of a column exclusion are now
+  counted. (@prql-bot, #6741)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
