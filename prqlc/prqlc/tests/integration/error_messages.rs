@@ -1029,6 +1029,69 @@ fn module_as_relation() {
 }
 
 #[test]
+fn table_and_schema_of_the_same_name() {
+    assert_snapshot!(compile("
+    from sales
+    join sales.orders (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :2:10 ]
+       │
+     2 │     from sales
+       │          ──┬──
+       │            ╰──── `sales` is used as both a table and a schema, which isn't supported
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from sales.orders
+    join sales (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:19 ]
+       │
+     3 │     join sales (==id)
+       │                   ─┬
+       │                    ╰── `sales` is used as both a table and a schema, which isn't supported
+       │
+       │ Help: available columns: orders.id, sales.id
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from sales.orders
+    join sales true
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:10 ]
+       │
+     3 │     join sales true
+       │          ──┬──
+       │            ╰──── `sales` is used as both a table and a schema, which isn't supported
+    ───╯
+    ");
+
+    // The schema's use alone is fine, whether or not the table is declared
+    assert_snapshot!(compile("
+    let orders = (from sales.orders)
+    let totals = (from sales | aggregate {n = count this})
+    from orders
+    ").unwrap(), @"
+    WITH
+    orders AS (
+      SELECT
+        *
+      FROM
+        sales.orders
+    )
+    SELECT
+      *
+    FROM
+      orders
+    ");
+}
+
+#[test]
 fn test_relation_literal_invalid_shape() {
     // Previously panicked in lowering on an unnamed column.
     assert_snapshot!(compile(r###"

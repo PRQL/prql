@@ -17,7 +17,7 @@ use crate::ir::rq::{
     self, CId, RelationColumn, RelationLiteral, RelationalQuery, TId, TableDecl, Transform,
 };
 use crate::pr::TyTupleField;
-use crate::semantic::{write_pl, NS_DEFAULT_DB, NS_THAT, NS_THIS};
+use crate::semantic::{table_and_schema_message, write_pl, NS_DEFAULT_DB, NS_THAT, NS_THIS};
 use crate::utils::{toposort, IdGenerator};
 use crate::{Error, Reason, Result, Span, WithErrorInfo};
 
@@ -494,6 +494,11 @@ impl Lowerer {
         let name = ident.iter().join(".");
         let decl = self.root_mod.module.get(ident);
         let is_module = decl.is_some_and(|d| d.kind.is_module());
+
+        if is_module && ident.starts_with_part(NS_DEFAULT_DB) && !ident.path.is_empty() {
+            return Error::new_simple(table_and_schema_message(ident))
+                .with_span(get_span_of_id(self, Some(id)));
+        }
 
         let error = Error::new(Reason::Expected {
             who: None,
