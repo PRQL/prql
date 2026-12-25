@@ -448,6 +448,41 @@ impl RootModule {
         Ok(())
     }
 
+    /// Explains an unnamed column of a table that is the value of a variable, as
+    /// `name` is in `let name = 'a'` and `let foo = (from t | select {id, name})`,
+    /// where a column of `t` might have been meant. With `column`, looks only for
+    /// a variable of that name.
+    pub(super) fn explain_variable_as_column(
+        &self,
+        table: &Ident,
+        column: Option<&str>,
+    ) -> Option<String> {
+        let table_decl = self.module.get(table)?.kind.as_table_decl()?;
+        let lineage = table_decl.expr.as_relation_var()?.lineage.as_ref()?;
+        let unnamed: HashSet<usize> = (lineage.columns.iter())
+            .filter_map(|col| match col {
+                LineageColumn::Single {
+                    name: None,
+                    target_id,
+                    ..
+                } => Some(*target_id),
+                _ => None,
+            })
+            .collect();
+
+        let variable = (self.module.as_decls().into_iter())
+            .filter_map(|(ident, decl)| Some((ident, decl.kind.as_expr()?.id?)))
+            .filter(|(_, id)| unnamed.contains(id))
+            .filter(|(ident, _)| column.is_none_or(|column| column == ident.name))
+            .map(|(ident, _)| ident)
+            .min()?;
+        Some(format!(
+            "in `{}`, `{variable}` refers to a variable; `this.{name}` would refer to a column, and `{name} = {variable}` would name the variable's value",
+            table.name,
+            name = variable.name
+        ))
+    }
+
     /// Finds that main pipeline given a path to either main itself or its parent module.
     /// Returns main expr and fq ident of the decl.
     pub fn find_main_rel(&self, path: &[String]) -> Result<(&TableExpr, Ident), HintAndSpan> {

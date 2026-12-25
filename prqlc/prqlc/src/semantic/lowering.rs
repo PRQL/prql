@@ -729,7 +729,14 @@ impl Lowerer {
                     target_id,
                     target_name,
                 } => {
-                    let cid = self.lookup_cid(*target_id, target_name.as_ref())?;
+                    let cid = self
+                        .lookup_cid(*target_id, target_name.as_ref())
+                        .map_err(|e| match lineage.find_input(*target_id) {
+                            Some(input) if target_name.is_none() => {
+                                self.explain_unnamed_column(e, &input.table)
+                            }
+                            _ => e,
+                        })?;
 
                     let name = name.as_ref().map(|i| i.name.clone());
                     columns.push((RelationColumn::Single(name), cid));
@@ -1084,6 +1091,13 @@ impl Lowerer {
             .try_collect()
     }
 
+    fn explain_unnamed_column(&self, error: Error, table: &Ident) -> Error {
+        let hint = self.root_mod.explain_variable_as_column(table, None);
+        error.push_hint(hint.unwrap_or_else(|| {
+            "an alias might be missing, or a later column might have taken the name".to_string()
+        }))
+    }
+
     fn lookup_cid(&mut self, id: usize, name: Option<&String>) -> Result<CId> {
         let cid = match self.node_mapping.get(&id) {
             Some(LoweredTarget::Compute(cid)) => *cid,
@@ -1091,10 +1105,9 @@ impl Lowerer {
                 let name = match name {
                     Some(v) => RelationColumn::Single(Some(v.clone())),
                     None => return Err(Error::new_simple(
-                        "This table contains unnamed columns that need to be referenced by name",
+                        "This table contains a column without a name, which cannot be referenced",
                     )
-                    .with_span(self.root_mod.span_map.get(&id).cloned())
-                    .push_hint("the name may have been overridden later in the pipeline.")),
+                    .with_span(self.root_mod.span_map.get(&id).cloned())),
                 };
                 log::trace!("lookup cid of name={name:?} in input {input_columns:?}");
 
