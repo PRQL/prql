@@ -5365,6 +5365,38 @@ fn test_exclude_columns_07() {
 }
 
 #[test]
+fn test_exclude_columns_clickhouse() {
+    // #4719
+    assert_snapshot!(compile(r#"
+    prql target:sql.clickhouse
+
+    from tracks
+    select !{milliseconds}
+    group genre_id (sort bytes | take 2)
+    "#).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        * EXCEPT (milliseconds),
+        ROW_NUMBER() OVER (
+          PARTITION BY
+            genre_id
+          ORDER BY
+            bytes
+        ) AS _expr_0
+      FROM
+        tracks
+    )
+    SELECT
+      * EXCEPT (_expr_0)
+    FROM
+      table_0
+    WHERE
+      _expr_0 <= 2
+    ");
+}
+
+#[test]
 fn test_exclude_columns_kept_by_group() {
     // https://github.com/PRQL/prql/issues/4041
     assert_snapshot!(compile(r#"
