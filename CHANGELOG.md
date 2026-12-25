@@ -430,6 +430,8 @@
   `derive {total = total * 0}`, is the one a later step reads. It previously
   read the original column in DuckDB and SQLite, and was ambiguous in Postgres.
   (@max-sixty, #6727)
+- `sort` orders by the intended column when a later step renames it or reuses
+  its name, or when the order comes from a `let` table. (@max-sixty, #6733)
 
 **Documentation**:
 
