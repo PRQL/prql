@@ -4,6 +4,7 @@ use std::iter::zip;
 use itertools::Itertools;
 use serde::Deserialize;
 
+use super::expr::ty_of_lineage;
 use super::types::{ty_tuple_kind, type_intersection};
 use super::Resolver;
 use crate::ir::decl::{Decl, DeclKind, Module};
@@ -676,12 +677,12 @@ impl Resolver<'_> {
                 // doesn't express, so read the columns off the lineage.
                 let has_exclusion = (assigns.kind.as_tuple())
                     .is_some_and(|fields| fields.iter().any(|f| f.kind.is_all()));
-                match transform_call.infer_lineage() {
-                    Ok(lineage) if has_exclusion => {
-                        let input_ty = transform_call.input.ty.as_ref();
-                        Some(ty_of_selected_lineage(&lineage, input_ty))
-                    }
-                    _ => assigns
+                let lineage = has_exclusion
+                    .then(|| transform_call.infer_lineage().ok())
+                    .flatten();
+                match lineage {
+                    Some(lineage) => Some(ty_of_lineage(&lineage)),
+                    None => assigns
                         .ty
                         .clone()
                         .map(|x| Ty::new(TyKind::Array(Some(Box::new(x))))),
@@ -759,29 +760,6 @@ impl Resolver<'_> {
             }
         })
     }
-}
-
-/// The relation type of a `select`'s lineage, taking each column's type from
-/// the input relation's field of the same name.
-fn ty_of_selected_lineage(lineage: &Lineage, input_ty: Option<&Ty>) -> Ty {
-    let input_fields = input_ty.and_then(|t| t.as_relation());
-    let field_ty = |name: &str| {
-        input_fields?.iter().find_map(|f| match f {
-            TyTupleField::Single(Some(n), ty) if n == name => ty.clone(),
-            _ => None,
-        })
-    };
-    let fields = (lineage.columns.iter())
-        .map(|col| match col {
-            LineageColumn::All { .. } => TyTupleField::Wildcard(None),
-            LineageColumn::Single { name, .. } => {
-                let name = name.as_ref().map(|i| i.name.clone());
-                let ty = name.as_deref().and_then(field_ty);
-                TyTupleField::Single(name, ty)
-            }
-        })
-        .collect();
-    Ty::relation(fields)
 }
 
 /// Unpacks the tuple argument of a std tuple function, reporting any other
@@ -1610,6 +1588,45 @@ mod tests {
           c
         FROM
           u
+        ");
+        // A joined column that shares a name with a column of the left side
+        // doesn't take that column's type.
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        select {id = 1, x = 2}
+        join b = (from u | select {id = "s", y = 3}) (==id)
+        select !{x}
+        append (from v | select {id = 1, bid = "s", y = 3})
+        "#)
+        .unwrap(), @"
+        WITH
+        table_2 AS (
+          SELECT
+            1 AS id
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            's' AS id,
+            3 AS y
+          FROM
+            u
+        )
+        SELECT
+          table_2.id,
+          table_0.id,
+          table_0.y
+        FROM
+          table_2
+          INNER JOIN table_0 ON table_2.id = table_0.id
+        UNION ALL
+        SELECT
+          1 AS id,
+          's' AS bid,
+          3 AS y
+        FROM
+          v
         ");
     }
 
