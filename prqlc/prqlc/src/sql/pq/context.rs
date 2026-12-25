@@ -219,13 +219,13 @@ impl AnchorContext {
     /// The name of a column that is selected with the `*` of its relation, and
     /// so can't be given another one.
     pub(super) fn name_in_star(&self, cid: &CId, selected: &[CId]) -> Option<String> {
-        let ColumnDecl::RelationColumn(riid, _, col) = &self.column_decls[cid] else {
+        let ColumnDecl::RelationColumn(riid, _, col) = self.column_decls.get(cid)? else {
             return None;
         };
         let name = col.as_single()?.clone()?;
         let has_star = selected.iter().any(|c| {
-            matches!(&self.column_decls[c],
-                ColumnDecl::RelationColumn(r, _, RelationColumn::Wildcard) if r == riid)
+            matches!(self.column_decls.get(c),
+                Some(ColumnDecl::RelationColumn(r, _, RelationColumn::Wildcard)) if r == riid)
         });
         has_star.then_some(name)
     }
@@ -235,8 +235,8 @@ impl AnchorContext {
     pub(super) fn names_hidden_in_stars(&self, selected: &[CId]) -> HashSet<String> {
         let mut names = HashSet::new();
         for cid in selected {
-            let decl = &self.column_decls[cid];
-            let ColumnDecl::RelationColumn(riid, _, RelationColumn::Wildcard) = decl else {
+            let decl = self.column_decls.get(cid);
+            let Some(ColumnDecl::RelationColumn(riid, _, RelationColumn::Wildcard)) = decl else {
                 continue;
             };
             let instance = &self.relation_instances[riid];
@@ -698,6 +698,21 @@ mod test {
         ORDER BY
           data._expr_0
         ");
+    }
+
+    #[test]
+    fn test_star_of_relation_with_excluded_column() {
+        // `r.*` still lists `g`, which no relation declares. The SQL isn't valid
+        // yet, but it mustn't panic.
+        assert!(crate::tests::compile(
+            "
+        prql target:sql.duckdb
+        from l=d
+        join r=(from d | select !{g}) (r.t == l.t + 1)
+        select {r.*, l.g}
+        "
+        )
+        .is_ok());
     }
 
     #[test]
