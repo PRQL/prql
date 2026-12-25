@@ -270,14 +270,20 @@ fn function_as_value_error(expr: &Expr) -> Option<Error> {
     })
     .with_span(arg.span.or(expr.span));
 
-    Some(if is_transform {
-        error.push_hint(format!(
+    Some(error.push_hint(if !is_transform {
+        missing_argument_hint(func.name_hint.as_ref())
+    } else if step_name.starts_with_part("std") {
+        format!(
             "a transform applies to a relation, so it might need to be a pipeline step of its own, outside `{}`",
             step_name.name
-        ))
+        )
     } else {
-        error.push_hint(missing_argument_hint(func.name_hint.as_ref()))
-    })
+        // the author of the function might have meant it to take a transform
+        format!(
+            "a param that takes a transform requires a type: `{} <transform>`",
+            param.name
+        )
+    }))
 }
 
 /// The argument that made a call a partial application: the first, in order of

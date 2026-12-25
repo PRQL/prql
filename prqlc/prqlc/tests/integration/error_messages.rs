@@ -852,6 +852,23 @@ fn function_as_value() {
     ───╯
     ");
 
+    // A function that might be meant to take a transform
+    assert_snapshot!(compile(r"
+    let per_a = pipe rel <relation> -> <relation> (rel | group a (pipe))
+    from t
+    per_a (take 1)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :4:12 ]
+       │
+     4 │     per_a (take 1)
+       │            ───┬──
+       │               ╰──── function per_a, param `pipe` expected a value, but found a transform
+       │
+       │ Help: a param that takes a transform requires a type: `pipe <transform>`
+    ───╯
+    ");
+
     // A function that is missing an argument
     assert_snapshot!(compile(r"from x | select (std.not)").unwrap_err(), @"
     Error:
