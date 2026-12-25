@@ -12,7 +12,6 @@ use crate::ir::rq::{
     Transform,
 };
 use crate::sql::pq::context::RelationAdapter;
-use crate::sql::pq::positional_mapping::compute_positional_mappings;
 use crate::Result;
 
 /// Extract last part of pipeline that is able to "fit" into a single SELECT statement.
@@ -22,7 +21,6 @@ pub(super) fn extract_atomic(
     ctx: &mut AnchorContext,
 ) -> Vec<SqlTransform> {
     let output = ctx.determine_select_columns(&pipeline);
-    let output = ctx.positional_mapping.apply_active_mapping(output);
 
     let (preceding, atomic) = split_off_back(pipeline, output.clone(), ctx);
 
@@ -75,8 +73,6 @@ pub(super) fn split_off_back(
         return (None, Vec::new());
     }
 
-    let mapping_before = compute_positional_mappings(&pipeline, None);
-
     log::debug!("traversing pipeline to obtain columns: {output:?}");
 
     let mut following_transforms: HashSet<String> = HashSet::new();
@@ -91,7 +87,10 @@ pub(super) fn split_off_back(
     let mut curr_pipeline_rev = Vec::new();
     'pipeline: while let Some(transform) = pipeline.pop() {
         // stop if split is needed
-        let split = is_split_required(&transform, &mut following_transforms);
+        let split = is_split_required(&transform, &mut following_transforms)
+            // set operations match columns by position, so their SELECT has to
+            // output exactly the columns of the input, in the same order
+            || transform.is_set_operation() && ctx.determine_select_columns(&pipeline) != output;
         if split {
             log::debug!("split required after {}", transform.as_str());
             log::debug!(".. following={following_transforms:?}");
@@ -180,21 +179,17 @@ pub(super) fn split_off_back(
         None
     } else {
         // drop inputs that were satisfied in current pipeline
-        pipeline.push(SqlTransform::Super(Transform::Select(missing)));
+        let select = if pipeline.last().unwrap().is_set_operation() {
+            ctx.determine_select_columns(&pipeline)
+        } else {
+            missing
+        };
+        pipeline.push(SqlTransform::Super(Transform::Select(select)));
 
         Some(pipeline)
     };
 
     curr_pipeline_rev.reverse();
-
-    // This will compare columns for order sensitive transform and correct it in subsequent relation.
-    let mapping_after = compute_positional_mappings(&curr_pipeline_rev, Some(&inputs_required));
-    for (riid, after) in mapping_after {
-        if let Some((_, before)) = mapping_before.iter().find(|(r, _)| &riid == r) {
-            ctx.positional_mapping
-                .compute_and_store_mapping(before, &after, &riid);
-        }
-    }
 
     (remaining_pipeline, curr_pipeline_rev)
 }
@@ -494,10 +489,6 @@ impl Requirements {
             r.selected = selected;
         }
         self
-    }
-
-    pub fn is_selected(&self, id: &CId) -> bool {
-        self.0.iter().any(|r| r.selected && &r.col == id)
     }
 
     pub fn is_required(&self, id: &CId) -> bool {

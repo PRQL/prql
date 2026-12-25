@@ -1505,9 +1505,9 @@ join side:left (
         `artists`
     )
     SELECT
-      table_0.artist_id,
       table_0.album_id,
       table_0.title,
+      table_0.artist_id,
       table_1.id,
       table_1.name
     FROM
@@ -7505,12 +7505,12 @@ fn test_append_select_compute() {
       FROM
         (
           SELECT
+            customer_id,
             invoice_id,
             CASE
               WHEN total < 10 THEN total * 2
               ELSE total
-            END AS _expr_0,
-            customer_id
+            END AS _expr_0
           FROM
             invoices
           LIMIT
@@ -7522,12 +7522,12 @@ fn test_append_select_compute() {
       FROM
         (
           SELECT
+            invoice_line_id,
             invoice_id,
             CASE
               WHEN unit_price < 1 THEN unit_price * 2
               ELSE unit_price
-            END AS unit_price,
-            invoice_line_id
+            END AS unit_price
           FROM
             invoice_items
           LIMIT
@@ -7571,8 +7571,10 @@ fn test_append_select_multiple() {
         (
           SELECT
             customer_id,
+            invoice_id,
             total,
-            invoice_id
+            useless1,
+            useless2
           FROM
             invoices
           LIMIT
@@ -7585,8 +7587,10 @@ fn test_append_select_multiple() {
         (
           SELECT
             employee_id,
+            employee_id + 1 AS _expr_0,
             reports_to,
-            employee_id + 1 AS _expr_0
+            useless3,
+            useless4
           FROM
             employees
           LIMIT
@@ -7595,8 +7599,10 @@ fn test_append_select_multiple() {
     ),
     table_2 AS (
       SELECT
+        customer_id,
+        ROUND(COALESCE(SUM(invoice_id), 0), 1) AS invoice_id,
         ROUND(COALESCE(SUM(total), 0), 1) AS total,
-        ROUND(COALESCE(SUM(invoice_id), 0), 1) AS invoice_id
+        COALESCE(SUM(useless1), 0) AS _expr_2
       FROM
         table_3
       GROUP BY
@@ -7608,7 +7614,9 @@ fn test_append_select_multiple() {
         (
           SELECT
             invoice_id,
-            invoice_line_id
+            invoice_line_id,
+            0 AS _expr_1,
+            useless5
           FROM
             invoice_items
           LIMIT
@@ -7627,9 +7635,197 @@ fn test_append_select_multiple() {
 }
 
 #[test]
+fn test_append_then_select() {
+    // The columns of both relations are matched by position, so neither can drop
+    // or reorder any of them on behalf of a later transform (#2680).
+    assert_snapshot!(compile(r###"
+    from tb1
+    append tb2
+    select {new_col1 = c1 * 2, new_col2 = c2 / c3}
+    "###).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        *
+      FROM
+        tb1
+      UNION ALL
+      SELECT
+        *
+      FROM
+        tb2
+    )
+    SELECT
+      c1 * 2 AS new_col1,
+      c2 / c3 AS new_col2
+    FROM
+      table_0
+    ");
+
+    // This includes columns that were derived ...
+    assert_snapshot!(compile(r###"
+    from tb1
+    derive x = c1 + 1
+    append (from tb2 | derive y = d1 + 1)
+    select {x, c2}
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        *,
+        c1 + 1 AS x
+      FROM
+        tb1
+      UNION ALL
+      SELECT
+        *,
+        d1 + 1 AS y
+      FROM
+        tb2
+    )
+    SELECT
+      x,
+      c2
+    FROM
+      table_1
+    ");
+
+    // ... or grouped by ...
+    assert_snapshot!(compile(r###"
+    from tb1
+    group {c1} (aggregate {s = sum c2})
+    append (from tb2 | select {d1, d2})
+    select {s}
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        c1,
+        COALESCE(SUM(c2), 0) AS s
+      FROM
+        tb1
+      GROUP BY
+        c1
+      UNION ALL
+      SELECT
+        d1,
+        d2
+      FROM
+        tb2
+    )
+    SELECT
+      s
+    FROM
+      table_1
+    ");
+
+    // ... or that come from an s-string, in the order of its SQL.
+    assert_snapshot!(compile(r###"
+    from s"SELECT x, y FROM a"
+    filter y > 0
+    append b
+    select {y}
+    "###).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        x,
+        y
+      FROM
+        a
+    ),
+    table_1 AS (
+      SELECT
+        x,
+        y
+      FROM
+        table_0
+      WHERE
+        y > 0
+      UNION ALL
+      SELECT
+        *
+      FROM
+        b
+    )
+    SELECT
+      y
+    FROM
+      table_1
+    ");
+
+    // ... or that come from another CTE.
+    assert_snapshot!(compile(r###"
+    let t = (from tb1 | select {c1, c2, c3})
+    from t
+    append t
+    select {c3, c1}
+    "###).unwrap(), @"
+    WITH
+    t AS (
+      SELECT
+        c1,
+        c2,
+        c3
+      FROM
+        tb1
+    ),
+    table_0 AS (
+      SELECT
+        c1,
+        c2,
+        c3
+      FROM
+        t
+      UNION ALL
+      SELECT
+        *
+      FROM
+        t AS table_1
+    )
+    SELECT
+      c3,
+      c1
+    FROM
+      table_0
+    ");
+}
+
+#[test]
+fn test_append_select_repeated_column() {
+    // `c1` is redundant in a result, but not in a relation that is appended to
+    assert_snapshot!(compile(r###"
+    from tb1
+    select {c1, c1, c2}
+    append (from tb2 | select {d1, d2, d2})
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        c1 AS _expr_1,
+        c1,
+        c2
+      FROM
+        tb1
+      UNION ALL
+      SELECT
+        d1,
+        d2 AS _expr_0,
+        d2
+      FROM
+        tb2
+    )
+    SELECT
+      c1,
+      c2
+    FROM
+      table_1
+    ");
+}
+
+#[test]
 fn test_append_with_cte() {
     // Regression test for issue #5494 - append with CTEs (let statements)
-    // Tests that positional mapping doesn't cause out-of-bounds errors
     assert_snapshot!(compile(r###"
     prql target:sql.postgres
 
