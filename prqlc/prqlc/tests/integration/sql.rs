@@ -7483,6 +7483,46 @@ fn test_missing_columns_group_complex_compute() {
 }
 
 #[test]
+fn test_append_take_after_sort() {
+    // `take` in the bottom relation doesn't use the sort of the top one.
+    assert_snapshot!(compile(r###"
+    from tb1
+    select {c1, c2}
+    sort c1
+    append (
+      from tb2
+      take 5
+      filter d1 > 0
+      select {d1, d2}
+    )
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        d1,
+        d2
+      FROM
+        tb2
+      LIMIT
+        5
+    )
+    SELECT
+      c1,
+      c2
+    FROM
+      tb1
+    UNION ALL
+    SELECT
+      d1,
+      d2
+    FROM
+      table_1
+    WHERE
+      d1 > 0
+    ");
+}
+
+#[test]
 fn test_append_select_compute() {
     // Test for handling complex append with select and compute operations
     assert_snapshot!(compile(r###"
