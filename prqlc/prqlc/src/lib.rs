@@ -187,6 +187,10 @@ pub fn compiler_version() -> Version {
 /// [`sql::Dialect`](sql/enum.Dialect.html) for options and supported SQL
 /// dialects.
 pub fn compile(prql: &str, options: &Options) -> Result<String, ErrorMessages> {
+    utils::with_large_stack(|| compile_inner(prql, options))
+}
+
+fn compile_inner(prql: &str, options: &Options) -> Result<String, ErrorMessages> {
     let sources = SourceTree::from(prql);
 
     Ok(&sources)
@@ -375,13 +379,14 @@ pub fn prql_to_pl(prql: &str) -> Result<pr::ModuleDef, ErrorMessages> {
 
 /// Parse PRQL into a PL AST
 pub fn prql_to_pl_tree(prql: &SourceTree) -> Result<pr::ModuleDef, ErrorMessages> {
-    parser::parse(prql).map_err(|e| ErrorMessages::from(e).composed(prql))
+    utils::with_large_stack(|| parser::parse(prql))
+        .map_err(|e| ErrorMessages::from(e).composed(prql))
 }
 
 /// Perform semantic analysis and convert PL to RQ.
 // TODO: rename this to `pl_to_rq_simple`
 pub fn pl_to_rq(pl: pr::ModuleDef) -> Result<ir::rq::RelationalQuery, ErrorMessages> {
-    semantic::resolve_and_lower(pl, &[], None)
+    utils::with_large_stack(|| semantic::resolve_and_lower(pl, &[], None))
         .map_err(|e| e.with_source(ErrorSource::NameResolver).into())
 }
 
@@ -391,18 +396,23 @@ pub fn pl_to_rq_tree(
     main_path: &[String],
     database_module_path: &[String],
 ) -> Result<ir::rq::RelationalQuery, ErrorMessages> {
-    semantic::resolve_and_lower(pl, main_path, Some(database_module_path))
-        .map_err(|e| e.with_source(ErrorSource::NameResolver).into())
+    utils::with_large_stack(|| {
+        semantic::resolve_and_lower(pl, main_path, Some(database_module_path))
+    })
+    .map_err(|e| e.with_source(ErrorSource::NameResolver).into())
 }
 
 /// Generate SQL from RQ.
 pub fn rq_to_sql(rq: ir::rq::RelationalQuery, options: &Options) -> Result<String, ErrorMessages> {
-    sql::compile(rq, options).map_err(|e| e.with_source(ErrorSource::SQL).into())
+    utils::with_large_stack(|| sql::compile(rq, options))
+        .map_err(|e| e.with_source(ErrorSource::SQL).into())
 }
 
 /// Generate PRQL code from PL AST
 pub fn pl_to_prql(pl: &pr::ModuleDef) -> Result<String, ErrorMessages> {
-    Ok(codegen::WriteSource::write(&pl.stmts, codegen::WriteOpt::default()).unwrap())
+    Ok(utils::with_large_stack(|| {
+        codegen::WriteSource::write(&pl.stmts, codegen::WriteOpt::default()).unwrap()
+    }))
 }
 
 /// JSON serialization and deserialization functions
@@ -504,6 +514,12 @@ pub mod internal {
 
     /// Create column-level lineage graph
     pub fn pl_to_lineage(
+        pl: pr::ModuleDef,
+    ) -> Result<semantic::reporting::FrameCollector, ErrorMessages> {
+        utils::with_large_stack(|| pl_to_lineage_inner(pl))
+    }
+
+    fn pl_to_lineage_inner(
         pl: pr::ModuleDef,
     ) -> Result<semantic::reporting::FrameCollector, ErrorMessages> {
         let ast = Some(pl.clone());
@@ -630,6 +646,63 @@ mod tests {
 
         assert_snapshot!(lineage("let x = 5"), @"PRQL queries must begin with 'from'");
         assert_snapshot!(lineage("5"), @"PRQL queries must begin with 'from'");
+    }
+
+    /// Regression test for #2857: a long query compiles even if the caller's
+    /// stack is small. 1 MiB is what a main thread has on Windows.
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn test_long_query_on_small_stack() {
+        use insta::assert_snapshot;
+
+        fn on_small_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(1024 * 1024)
+                    .spawn_scoped(scope, f)
+                    .unwrap()
+                    .join()
+                    .unwrap()
+            })
+        }
+        let options = super::Options::default().no_signature().no_format();
+
+        let query = "
+        from employees
+        filter gross_cost > 0
+        group {title} (
+          aggregate {
+            ct = count this,
+          }
+        )
+        sort ct
+        filter ct > 200
+        take 20
+        sort ct
+        filter ct > 200
+        take 20
+        sort ct
+        filter ct > 200
+        take 20
+        sort ct
+        filter ct > 200
+        take 20
+        ";
+        assert_snapshot!(on_small_stack(|| super::compile(query, &options)).unwrap(), @"WITH table_2 AS (SELECT title, COUNT(*) AS ct FROM employees WHERE gross_cost > 0 GROUP BY title HAVING COUNT(*) > 200 ORDER BY ct LIMIT 20), table_1 AS (SELECT title, ct FROM table_2 WHERE ct > 200 ORDER BY ct LIMIT 20), table_0 AS (SELECT title, ct FROM table_1 WHERE ct > 200 ORDER BY ct LIMIT 20) SELECT title, ct FROM table_0 WHERE ct > 200 ORDER BY ct LIMIT 20");
+
+        // The stages can also be called one by one
+        let query = format!("from t\n{}", "filter a > 1\n".repeat(100));
+        let sql = on_small_stack(|| {
+            let pl = super::prql_to_pl(&query)?;
+            super::internal::pl_to_lineage(pl.clone())?;
+            super::rq_to_sql(super::pl_to_rq(pl)?, &options)
+        })
+        .unwrap();
+        assert_eq!(sql.matches("a > 1").count(), 100);
+
+        let query = format!("from t\nderive x = a{}", " + 1".repeat(300));
+        let prql = on_small_stack(|| super::pl_to_prql(&super::prql_to_pl(&query)?)).unwrap();
+        assert_eq!(prql.matches("+ 1").count(), 300);
     }
 
     /// Confirm that all target names can be parsed.
