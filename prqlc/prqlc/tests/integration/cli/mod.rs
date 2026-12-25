@@ -1,3 +1,8 @@
+//! Tests that run the `prqlc` binary.
+
+mod docs_generator;
+mod highlight;
+
 use std::env::current_dir;
 use std::fs;
 use std::path::Path;
@@ -5,7 +10,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use insta_cmd::get_cargo_bin;
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
@@ -598,8 +602,9 @@ fn project_path() -> PathBuf {
         .join("tests/integration/project")
 }
 
-fn prqlc_command() -> Command {
-    let mut cmd = Command::new(get_cargo_bin("prqlc"));
+pub(crate) fn prqlc_command() -> Command {
+    // Cargo builds the binary before integration tests and passes its path.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_prqlc"));
     normalize_prqlc(&mut cmd);
     cmd
 }
