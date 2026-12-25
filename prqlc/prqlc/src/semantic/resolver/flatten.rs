@@ -21,7 +21,7 @@ pub struct Flattener {
 
     /// Group affects transforms in it's inner pipeline.
     /// This means that this field has to be set before folding inner pipeline,
-    /// and unset after the folding.
+    /// and restored to the enclosing partition after the folding.
     partition: Option<Box<Expr>>,
 
     /// Window affects transforms in it's inner pipeline.
@@ -95,7 +95,16 @@ impl PlFold for Flattener {
                         let param_id = table_param.name.parse::<usize>().unwrap();
 
                         self.replace_map.insert(param_id, input);
-                        self.partition = Some(by);
+                        // A nested group partitions each of the outer group's
+                        // partitions further. Restore the outer partition
+                        // afterwards, for the rest of the outer pipeline.
+                        let prev_partition = self.partition.clone();
+                        self.partition = Some(match &prev_partition {
+                            Some(outer) => {
+                                Box::new(Expr::new(ExprKind::Tuple(vec![*outer.clone(), *by])))
+                            }
+                            None => by,
+                        });
                         if !keeps_order {
                             self.sort.clear();
                         }
@@ -103,7 +112,7 @@ impl PlFold for Flattener {
                         let pipeline = self.fold_expr(*pipeline.body)?;
 
                         self.replace_map.remove(&param_id);
-                        let by = self.partition.take();
+                        let partition = std::mem::replace(&mut self.partition, prev_partition);
                         if !keeps_order {
                             self.sort.clear();
                         }
@@ -128,7 +137,7 @@ impl PlFold for Flattener {
                             kind: Box::new(TransformKind::Derive {
                                 assigns: Box::new(Expr::new(ExprKind::Tuple(vec![]))),
                             }),
-                            partition: by,
+                            partition,
                             frame: self.window.clone(),
                             sort: vec![],
                         });
@@ -357,6 +366,144 @@ mod tests {
           ROW_NUMBER() OVER () AS r
         FROM
           table_0
+        ");
+    }
+
+    #[test]
+    fn test_nested_group_aggregate() {
+        // https://github.com/PRQL/prql/issues/3870
+        let query = r#"
+        from inv = invoices
+        join item = invoice_items (==invoice_id)
+        group {inv.billing_city} (
+          group {item.name} (
+            aggregate {ct1 = count inv.name}
+          )
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          inv.billing_city,
+          item.name,
+          COUNT(*) AS ct1
+        FROM
+          invoices AS inv
+          INNER JOIN invoice_items AS item ON inv.invoice_id = item.invoice_id
+        GROUP BY
+          inv.billing_city,
+          item.name
+        ");
+    }
+
+    #[test]
+    fn test_nested_group_take() {
+        // https://github.com/PRQL/prql/issues/4137
+        let query = r#"
+        from df = [
+          {a = 1, b = 3},
+          {a = 9, b = 4},
+          {a = 1, b = 3},
+          {a = 2, b = 3},
+        ]
+        group a (
+          group df.* (
+            take 1
+          )
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            1 AS a,
+            3 AS b
+          UNION ALL
+          SELECT
+            9 AS a,
+            4 AS b
+          UNION ALL
+          SELECT
+            1 AS a,
+            3 AS b
+          UNION ALL
+          SELECT
+            2 AS a,
+            3 AS b
+        )
+        SELECT DISTINCT
+          a,
+          b
+        FROM
+          table_0
+        ");
+    }
+
+    #[test]
+    fn test_nested_group_restores_outer_partition() {
+        // `y` is partitioned by both keys, and `z`, computed after the inner
+        // `group` closes, by the outer key alone.
+        let query = r#"
+        from t
+        group a (
+          group b (derive {y = sum d})
+          derive {z = sum d}
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          SUM(d) OVER (
+            PARTITION BY
+              a, b) AS y,
+          SUM(d) OVER (
+            PARTITION BY
+              a) AS z
+        FROM
+          t
+        ");
+
+        // An aggregate of an aggregate.
+        let query = r#"
+        from t
+        group a (
+          group b (aggregate {n = sum d})
+          aggregate {m = max n}
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a,
+            COALESCE(SUM(d), 0) AS _expr_0
+          FROM
+            t
+          GROUP BY
+            a,
+            b
+        )
+        SELECT
+          a,
+          MAX(_expr_0) AS m
+        FROM
+          table_0
+        GROUP BY
+          a
+        ");
+
+        // The inner group's sort is dropped, but its key is still lowered.
+        let query = r#"
+        from t
+        group a (group b (sort c))
+        take 1
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          1
         ");
     }
 }
