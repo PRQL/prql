@@ -670,10 +670,23 @@ impl Resolver<'_> {
         let bad_type = |t| Error::new_assert(format!("unexpected type {t:#?}"));
 
         Ok(match transform_call.kind.as_ref() {
-            TransformKind::Select { assigns } => assigns
-                .ty
-                .clone()
-                .map(|x| Ty::new(TyKind::Array(Some(Box::new(x))))),
+            TransformKind::Select { assigns } => {
+                // A column exclusion (`All`) stands for however many columns
+                // are left, which its own type (a single unknown field)
+                // doesn't express, so read the columns off the lineage.
+                let has_exclusion = (assigns.kind.as_tuple())
+                    .is_some_and(|fields| fields.iter().any(|f| f.kind.is_all()));
+                match transform_call.infer_lineage() {
+                    Ok(lineage) if has_exclusion => {
+                        let input_ty = transform_call.input.ty.as_ref();
+                        Some(ty_of_selected_lineage(&lineage, input_ty))
+                    }
+                    _ => assigns
+                        .ty
+                        .clone()
+                        .map(|x| Ty::new(TyKind::Array(Some(Box::new(x))))),
+                }
+            }
             TransformKind::Derive { assigns } => {
                 let input = transform_call.input.ty.clone().unwrap();
                 let input = input.into_relation().unwrap();
@@ -746,6 +759,29 @@ impl Resolver<'_> {
             }
         })
     }
+}
+
+/// The relation type of a `select`'s lineage, taking each column's type from
+/// the input relation's field of the same name.
+fn ty_of_selected_lineage(lineage: &Lineage, input_ty: Option<&Ty>) -> Ty {
+    let input_fields = input_ty.and_then(|t| t.as_relation());
+    let field_ty = |name: &str| {
+        input_fields?.iter().find_map(|f| match f {
+            TyTupleField::Single(Some(n), ty) if n == name => ty.clone(),
+            _ => None,
+        })
+    };
+    let fields = (lineage.columns.iter())
+        .map(|col| match col {
+            LineageColumn::All { .. } => TyTupleField::Wildcard(None),
+            LineageColumn::Single { name, .. } => {
+                let name = name.as_ref().map(|i| i.name.clone());
+                let ty = name.as_deref().and_then(field_ty);
+                TyTupleField::Single(name, ty)
+            }
+        })
+        .collect();
+    Ty::relation(fields)
 }
 
 /// Unpacks the tuple argument of a std tuple function, reporting any other
@@ -1505,6 +1541,75 @@ mod tests {
            │
            │ Help: `append` requires both tables to have matching columns
         ───╯
+        ");
+    }
+
+    // A column exclusion — the partition `group` passes its pipeline, or
+    // `select !{...}` — stands for all the remaining columns, so `append`
+    // counts those rather than a single column.
+    #[test]
+    fn test_append_after_column_exclusion() {
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a} | group {a} (take 1) | append (from u | select {a})"
+        )
+        .unwrap(), @"
+        SELECT DISTINCT
+          a
+        FROM
+          t
+        UNION ALL
+        SELECT
+          a
+        FROM
+          u
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a, b, c} | group {a} (take 1) | append (from u | select {a, b, c})"
+        )
+        .unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            a,
+            b,
+            c,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        )
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          table_1
+        WHERE
+          _expr_0 <= 1
+        UNION ALL
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          u
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a, b, c} | select !{a} | append (from u | select {b, c})"
+        )
+        .unwrap(), @"
+        SELECT
+          b,
+          c
+        FROM
+          t
+        UNION ALL
+        SELECT
+          b,
+          c
+        FROM
+          u
         ");
     }
 
