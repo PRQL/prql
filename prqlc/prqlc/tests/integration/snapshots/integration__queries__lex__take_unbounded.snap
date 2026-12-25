@@ -1,0 +1,32 @@
+---
+source: prqlc/prqlc/tests/integration/queries.rs
+expression: tokens
+input_file: prqlc/prqlc/tests/integration/queries/take_unbounded.prql
+---
+Tokens(
+    [
+        0..0: Start,
+        0..12: Comment(" mssql:test"),
+        12..13: NewLine,
+        13..17: Ident("from"),
+        18..24: Ident("tracks"),
+        24..25: NewLine,
+        25..29: Ident("sort"),
+        30..31: Control('{'),
+        31..32: Control('+'),
+        32..40: Ident("track_id"),
+        40..41: Control('}'),
+        41..42: NewLine,
+        42..46: Ident("take"),
+        47..51: Literal(Integer(3500)),
+        51..53: Range { bind_left: true, bind_right: true },
+        53..54: NewLine,
+        54..60: Ident("select"),
+        61..62: Control('{'),
+        62..70: Ident("track_id"),
+        70..71: Control(','),
+        72..76: Ident("name"),
+        76..77: Control('}'),
+        77..78: NewLine,
+    ],
+)
