@@ -36,10 +36,11 @@
 
 **Fixes**:
 
-- `select !{…}` after a `join` whose left side is computed emits the remaining
-  columns in their input order. The left side's columns previously could follow
-  the joined relation's, in an order that varied between compiles. (@prql-bot,
-  #6744)
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`

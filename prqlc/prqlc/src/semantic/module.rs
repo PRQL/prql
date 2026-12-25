@@ -804,5 +804,73 @@ mod tests {
           table_1
           INNER JOIN table_0 ON table_1.id = table_0.id
         ");
+
+        // a column between two of an input's columns keeps its place
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        derive {k = 1}
+        select {id, k, x}
+        join b = (from u | select {id, y}) (==id)
+        select !{t.id}
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            1 AS k,
+            x,
+            id
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            y
+          FROM
+            u
+        )
+        SELECT
+          table_1.k,
+          table_1.x,
+          table_0.id,
+          table_0.y
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.id = table_0.id
+        ");
+
+        // columns of different joined inputs interleave in their input order
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        select {x, y}
+        join b = (from u | select {z, p}) (x == b.z)
+        join c = (from v | select {w, r}) (x == c.w)
+        select {t.x, c.w, b.z, c.r}
+        select !{c.w}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            z,
+            p
+          FROM
+            u
+        ),
+        table_1 AS (
+          SELECT
+            w,
+            r
+          FROM
+            v
+        )
+        SELECT
+          t.x,
+          table_0.z,
+          table_1.r
+        FROM
+          t
+          INNER JOIN table_0 ON t.x = table_0.z
+          INNER JOIN table_1 ON t.x = table_1.w
+        ");
     }
 }
