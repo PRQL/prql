@@ -128,8 +128,13 @@ impl Resolver<'_> {
             return Ok(());
         };
 
-        self.validate_type(found_ty, expected, who)
-            .with_span(found.span)
+        let result = self.validate_type(found_ty, expected, who);
+        if result.is_err() && expected.is_some_and(|t| t.is_relation()) {
+            if let Some(error) = function_as_value_error(found) {
+                return Err(error);
+            }
+        }
+        result.with_span(found.span)
     }
 
     /// Validates that found node has expected type. Returns assumed type of the node.
@@ -215,11 +220,7 @@ where
         } else {
             None
         };
-        let to_what = func_name
-            .map(|n| format!("to function {n}"))
-            .unwrap_or_else(|| "in this function call".to_string());
-
-        e = e.push_hint(format!("Argument might be missing {to_what}?"));
+        e = e.push_hint(missing_argument_hint(func_name));
     }
 
     if is_join && found_ty.kind.is_tuple() && !expected.kind.is_tuple() {
@@ -231,6 +232,74 @@ where
         e = e.push_hint(format!("Type `{expected_name}` expands to `{expanded}`"));
     }
     e
+}
+
+/// Explains why a pipeline is a function rather than a relation, when that's
+/// because a step got a function where it takes a value, as in
+/// `aggregate (take 1)`. Such a step resolves to a function of the argument
+/// that its own argument is missing.
+fn function_as_value_error(expr: &Expr) -> Option<Error> {
+    let mut step = expr.kind.as_func()?.body.kind.as_func()?;
+    let (param, arg) = loop {
+        let (param, arg) = function_arg(step)?;
+        if !is_relation_param(param) {
+            break (param, arg);
+        }
+        // the function is an earlier step of the pipeline
+        step = arg.kind.as_func()?.body.kind.as_func()?;
+    };
+
+    // find the function that is missing an argument
+    let mut func = arg.kind.as_func()?;
+    while let Some(call) = func.body.kind.as_func() {
+        func = function_arg(call)?.1.kind.as_func()?;
+    }
+    // the last of the args is a placeholder for the missing one
+    let missing = func.params.get(func.args.len().checked_sub(1)?)?;
+    let is_transform = is_relation_param(missing);
+
+    let step_name = step.name_hint.as_ref()?;
+    let error = Error::new(Reason::Expected {
+        who: Some(format!("function {step_name}, param `{}`", param.name)),
+        expected: "a value".to_string(),
+        found: if is_transform {
+            "a transform".to_string()
+        } else {
+            "a function".to_string()
+        },
+    })
+    .with_span(arg.span.or(expr.span));
+
+    Some(if is_transform {
+        error.push_hint(format!(
+            "a transform applies to a relation, so it might need to be a pipeline step of its own, outside `{}`",
+            step_name.name
+        ))
+    } else {
+        error.push_hint(missing_argument_hint(func.name_hint.as_ref()))
+    })
+}
+
+/// The argument that made a call a partial application: the first, in order of
+/// resolution, that is a function where the param doesn't take one.
+fn function_arg(call: &Func) -> Option<(&FuncParam, &Expr)> {
+    std::iter::zip(&call.params, &call.args)
+        .filter(|(param, arg)| {
+            arg.kind.is_func() && !param.ty.as_ref().is_some_and(|t| t.kind.is_function())
+        })
+        // relations are resolved before other arguments
+        .min_by_key(|(param, _)| !is_relation_param(param))
+}
+
+fn is_relation_param(param: &FuncParam) -> bool {
+    param.ty.as_ref().is_some_and(|t| t.is_relation())
+}
+
+fn missing_argument_hint(func_name: Option<&Ident>) -> String {
+    let to_what = func_name
+        .map(|n| format!("to function {n}"))
+        .unwrap_or_else(|| "in this function call".to_string());
+    format!("Argument might be missing {to_what}?")
 }
 
 /// Analogous to [crate::ir::pl::Lineage::rename()]
