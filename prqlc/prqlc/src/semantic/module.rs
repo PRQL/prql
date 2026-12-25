@@ -322,7 +322,8 @@ impl Module {
                 } => {
                     let decl = Decl {
                         kind: DeclKind::Column(*target_id),
-                        declared_at: None,
+                        // the input whose column this is, unless it's computed
+                        declared_at: lineage.input_of_column(*target_id),
                         order: col_index + 1,
                         ..Default::default()
                     };

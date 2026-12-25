@@ -420,6 +420,9 @@
 - Allow a derived column to share its name with the source relation (e.g.
   `from sales.sales | derive {sales = ...}`), which previously failed to resolve
   the remaining columns. (@lukapeschke, #6020)
+- Naming a pipeline (`x = (from sales | derive {profit = ...})`) no longer loses
+  its derived columns when a later step selects the whole relation, such as
+  `select !{...}`, `group` or `select {x.*}`. (#4299)
 
 - `prqlc debug annotate` no longer prints a blank line after each line that
   follows the last annotated line, such as trailing comments. (@prql-bot, #6477)

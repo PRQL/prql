@@ -407,16 +407,9 @@ impl Resolver<'_> {
     ) -> Vec<pl::Expr> {
         let mut res = Vec::new();
 
-        if let Some(decl) = module.names.get(NS_INFER) {
-            let wildcard_field = pl::Expr {
-                id: Some(id.gen()),
-                target_id: decl.declared_at,
-                flatten: true,
-                ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
-                ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
-            };
-            return vec![wildcard_field];
-        }
+        // The input that provides this module's wildcard, if there is one. The
+        // wildcard covers all of the input's own columns.
+        let wildcard_input = (module.names.get(NS_INFER)).and_then(|decl| decl.declared_at);
 
         for (name, decl) in module.names.iter().sorted_by_key(|(_, d)| d.order) {
             // a column nested here only to shadow the relation's name is not
@@ -425,6 +418,20 @@ impl Resolver<'_> {
                 continue;
             }
             res.push(match &decl.kind {
+                DeclKind::Infer(_) if name == NS_INFER => pl::Expr {
+                    id: Some(id.gen()),
+                    target_id: decl.declared_at,
+                    flatten: true,
+                    ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
+                    ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
+                },
+                DeclKind::Column(target_id)
+                    if wildcard_input.is_some()
+                        && (decl.declared_at == wildcard_input
+                            || Some(*target_id) == wildcard_input) =>
+                {
+                    continue
+                }
                 DeclKind::Module(submodule) => {
                     let prefix = [prefix.to_vec(), vec![name]].concat();
                     let sub_fields = Self::construct_tuple_from_module(id, &prefix, submodule);

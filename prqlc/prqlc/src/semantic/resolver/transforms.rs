@@ -879,6 +879,7 @@ impl TransformCall {
                 let Func { body, .. } = pipeline.kind.as_func().unwrap().as_ref();
 
                 let partition_lin = lineage_or_default(body)?;
+                lineage.input_refs.extend(partition_lin.input_refs);
                 lineage.columns.extend(partition_lin.columns);
 
                 log::debug!(".. type={lineage}");
@@ -916,6 +917,7 @@ impl TransformCall {
 fn join(mut lhs: Lineage, rhs: Lineage) -> Lineage {
     lhs.columns.extend(rhs.columns);
     lhs.inputs.extend(rhs.inputs);
+    lhs.input_refs.extend(rhs.input_refs);
     lhs
 }
 
@@ -1009,19 +1011,14 @@ impl Lineage {
     pub fn apply_assigns(&mut self, assigns: &Expr, inline_refs: bool) {
         match &assigns.kind {
             ExprKind::Tuple(fields) => {
+                let is_first = self.columns.is_empty();
                 for expr in fields {
                     self.apply_assigns(expr, inline_refs);
                 }
 
                 // hack for making `x | select { y = this }` work
-                if let Some(alias) = &assigns.alias {
-                    if self.columns.len() == 1 {
-                        let col = self.columns.first().unwrap();
-                        if let LineageColumn::All { input_id, .. } = col {
-                            let input = self.inputs.iter_mut().find(|i| i.id == *input_id).unwrap();
-                            input.name.clone_from(alias);
-                        }
-                    }
+                if let Some(alias) = assigns.alias.as_ref().filter(|_| is_first) {
+                    self.rename_sole_input(alias);
                 }
             }
             _ => self.apply_assign(assigns, inline_refs),
@@ -1155,6 +1152,10 @@ impl Lineage {
         let (target_id, target_name) = (expr.id.unwrap(), None);
 
         let alias = expr.alias.as_ref().map(Ident::from_name);
+        let input_ref = expr.target_id.filter(|_| alias.is_none());
+        if let Some(input_id) = input_ref.and_then(|id| self.input_of_column(id)) {
+            self.input_refs.insert(target_id, input_id);
+        }
         let name = alias.or_else(|| expr.kind.as_ident()?.clone().pop_front().1);
 
         // remove names from columns with the same name
@@ -1180,7 +1181,6 @@ impl Lineage {
     /// A derived column that only shares the name doesn't count: the input's
     /// column stays excluded.
     fn prev_excluded(&self, input_id: usize) -> HashSet<String> {
-        let input_name = self.find_input(input_id).map(|i| &i.name);
         let mut excluded = HashSet::new();
         for col in &self.prev_columns {
             if let LineageColumn::All {
@@ -1195,10 +1195,12 @@ impl Lineage {
         }
         for col in &self.prev_columns {
             if let LineageColumn::Single {
-                name: Some(name), ..
+                name: Some(name),
+                target_id,
+                ..
             } = col
             {
-                if input_name.is_some() && name.path.first() == input_name {
+                if self.input_of_column(*target_id) == Some(input_id) {
                     excluded.remove(&name.name);
                 }
             }
@@ -1212,6 +1214,45 @@ impl Lineage {
 
     pub fn find_input(&self, input_id: usize) -> Option<&LineageInput> {
         self.inputs.iter().find(|i| i.id == input_id)
+    }
+
+    /// Id of the input that the column with this `target_id` comes from.
+    /// `None` for columns that are computed.
+    pub fn input_of_column(&self, target_id: usize) -> Option<usize> {
+        (self.find_input(target_id).map(|i| i.id))
+            .or_else(|| self.input_refs.get(&target_id).copied())
+    }
+
+    /// Renames the input whose wildcard is in this frame, if the frame contains
+    /// nothing but that wildcard and columns computed under the input's name.
+    fn rename_sole_input(&mut self, alias: &str) {
+        let Ok(input_id) = (self.columns.iter())
+            .filter_map(|c| c.as_all().map(|(input_id, _)| *input_id))
+            .exactly_one()
+        else {
+            return;
+        };
+        let input = self.find_input(input_id).unwrap();
+        let is_of_input = |col: &LineageColumn| match col {
+            LineageColumn::All { .. } => true,
+            LineageColumn::Single {
+                name, target_id, ..
+            } => {
+                name.as_ref().and_then(|n| n.path.first()) == Some(&input.name)
+                    && self.input_of_column(*target_id).is_none()
+            }
+        };
+        if !self.columns.iter().all(is_of_input) {
+            return;
+        }
+
+        let input = self.inputs.iter_mut().find(|i| i.id == input_id).unwrap();
+        input.name = alias.to_string();
+        for col in &mut self.columns {
+            if let LineageColumn::Single { name: Some(n), .. } = col {
+                n.path = vec![alias.to_string()];
+            }
+        }
     }
 
     /// Renames all frame inputs to the given alias.
@@ -1693,6 +1734,157 @@ mod tests {
             - Single: amount
             - Single: num_of_articles
             - Wildcard
+        ");
+    }
+
+    /// Naming a pipeline moves its columns under the new name, next to the
+    /// wildcard of its input. The wildcard only covers the input's own columns,
+    /// so expanding the relation has to list the derived ones too (#4299).
+    #[test]
+    fn test_named_pipeline_keeps_derived_columns() {
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.bigquery
+        sales_with_profit = (
+            from sales
+            derive {profit = sell_price - buy_price}
+        )
+        join side:left details (this.item_id == that.item_id)
+        select !{details.item_id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            sell_price - buy_price AS profit
+          FROM
+            sales
+        )
+        SELECT
+          table_0.*,
+          details.* EXCEPT (item_id)
+        FROM
+          table_0
+          LEFT OUTER JOIN details ON table_0.item_id = details.item_id
+        ");
+
+        // on the right side of a join
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        from details
+        join x = (from sales | derive {profit = a - b}) (==item_id)
+        select !{details.item_id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            a - b AS profit
+          FROM
+            sales
+        )
+        SELECT
+          details.* EXCLUDE (item_id),
+          table_0.*
+        FROM
+          details
+          INNER JOIN table_0 ON details.item_id = table_0.item_id
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        x = (from sales | derive {profit = a - b})
+        group {a} (take 1)
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            a - b AS profit,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            sales
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_0 <= 1
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        x = (from sales | derive {profit = a - b})
+        select {x.*, z = 1}
+        "###).unwrap(), @"
+        SELECT
+          *,
+          a - b AS profit,
+          1 AS z
+        FROM
+          sales
+        ");
+
+        // the derived columns move along when the relation is renamed again
+        assert_snapshot!(crate::tests::compile(r###"
+        x = (from sales | derive {profit = a - b})
+        select {y = this}
+        derive {z = y.profit + y.c}
+        "###).unwrap(), @"
+        SELECT
+          *,
+          a - b AS profit,
+          a - b + c AS z
+        FROM
+          sales
+        ");
+    }
+
+    /// Only a tuple that holds the relation's wildcard renames the relation.
+    #[test]
+    fn test_named_tuple_keeps_relation_name() {
+        assert_snapshot!(crate::tests::compile(r###"
+        x = (from sales | derive {profit = a - b})
+        select {!{x.profit}, y = {x.profit}}
+        derive {k = x.id}
+        "###).unwrap(), @"
+        SELECT
+          *,
+          a - b AS profit,
+          id AS k
+        FROM
+          sales
+        ");
+    }
+
+    /// A column that only refers to a column of the input is covered by the
+    /// input's wildcard, so it isn't listed again. One that overrides it is.
+    #[test]
+    fn test_named_pipeline_input_columns() {
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        x = (from sales | group {a} (derive {n = count this}))
+        select !{b}
+        "###).unwrap(), @"
+        SELECT
+          * EXCLUDE (b),
+          COUNT(*) OVER (
+            PARTITION BY
+              a) AS n
+        FROM
+          sales
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        x = (from sales | select !{a} | derive {a = 5})
+        select !{b}
+        "###).unwrap(), @"
+        SELECT
+          * EXCLUDE (a, b),
+          5 AS a
+        FROM
+          sales
         ");
     }
 }
