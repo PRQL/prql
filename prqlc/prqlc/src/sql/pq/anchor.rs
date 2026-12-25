@@ -595,7 +595,12 @@ pub(super) fn get_requirements(
             Requirements::from_cids(sorts.iter().map(|s| &s.column))
                 // we only use selected columns in ORDER BY, so the columns can have high complexity
                 .allow_up_to(Complexity::Aggregation)
-                .should_select(true)
+                // ... unless a set operation follows, whose columns are fixed
+                .should_select(
+                    !["Union", "Except", "Intersect"]
+                        .iter()
+                        .any(|t| following.contains(*t)),
+                )
         }
 
         SqlTransform::Sort(sorts) if !following.contains("Aggregate") => {

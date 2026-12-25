@@ -8292,6 +8292,122 @@ fn test_append_then_select() {
 }
 
 #[test]
+fn test_append_after_sort_by_unselected_column() {
+    // Sorting by a column must not add it to only one of the relations.
+    assert_snapshot!(compile(r###"
+    from tb1
+    sort c1
+    take 2
+    select {c2}
+    append (from tb2 | select {d1})
+    filter c2 > 0
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            c2
+          FROM
+            tb1
+          ORDER BY
+            c1
+          LIMIT
+            2
+        ) AS table_3
+      UNION ALL
+      SELECT
+        d1
+      FROM
+        tb2
+    )
+    SELECT
+      c2
+    FROM
+      table_1
+    WHERE
+      c2 > 0
+    ");
+
+    // An expression that isn't selected has no name to sort by, and as a
+    // literal it would be read as the position of a column.
+    assert_snapshot!(compile(r###"
+    from tb1
+    derive {x = 1, y = c1 + 1}
+    sort {x, -y}
+    take 2
+    select {c2}
+    append (from tb2 | select {d1})
+    "###).unwrap(), @"
+    SELECT
+      *
+    FROM
+      (
+        SELECT
+          c2
+        FROM
+          tb1
+        ORDER BY
+          c1 + 1 DESC
+        LIMIT
+          2
+      ) AS table_2
+    UNION ALL
+    SELECT
+      d1
+    FROM
+      tb2
+    ");
+}
+
+#[test]
+fn test_append_then_rename_param() {
+    // `x` is renamed after the set operation, which still has all columns of `d` in order.
+    assert_snapshot!(compile(r###"
+    let top = func col rel<relation> -> (
+      rel
+      sort {-col}
+      take 3
+      append d2
+      select {t, v = col}
+    )
+    from d
+    top x
+    "###).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            *
+          FROM
+            d
+          ORDER BY
+            x DESC
+          LIMIT
+            3
+        ) AS table_1
+      UNION ALL
+      SELECT
+        *
+      FROM
+        d2
+    )
+    SELECT
+      t,
+      x AS v
+    FROM
+      table_0
+    ORDER BY
+      x DESC
+    ");
+}
+
+#[test]
 fn test_append_select_repeated_column() {
     // `c1` is redundant in a result, but not in a relation that is appended to
     assert_snapshot!(compile(r###"

@@ -278,9 +278,7 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
 
                 // Rows of the bottom relation have only the columns of the SELECT,
                 // so the result cannot be ordered by anything else.
-                SqlTransform::Union { .. }
-                | SqlTransform::Except { .. }
-                | SqlTransform::Intersect { .. } => {
+                _ if transform.is_set_operation() => {
                     let select = result
                         .iter()
                         .find_map(|t| t.as_select())
