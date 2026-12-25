@@ -1214,13 +1214,7 @@ mod tests {
                 .with_target(crate::Target::Sql(Some(Dialect::ClickHouse))),
         )
         .unwrap();
-        assert_snapshot!(sql, @r"
-        SELECT
-          *,
-          formatDateTimeInJodaSyntax(d, 'HH ''o\'\'clock''') AS a
-        FROM
-          t
-        ");
+        assert_snapshot!(sql, @r"SELECT *, formatDateTimeInJodaSyntax(d, 'HH ''o\'\'clock''') AS a FROM t");
     }
 
     /// Outside a quoted section MSSQL (.NET) also reads `\` as an escape, so a
