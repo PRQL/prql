@@ -430,6 +430,8 @@
   `derive {total = total * 0}`, is the one a later step reads. It previously
   read the original column in DuckDB and SQLite, and was ambiguous in Postgres.
   (@max-sixty, #6727)
+- A derived column that reuses the name of a selected one is no longer dropped,
+  or returned under a generated name. (@max-sixty, #6736)
 
 **Documentation**:
 
