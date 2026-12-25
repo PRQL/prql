@@ -36,8 +36,9 @@
 
 **Fixes**:
 
-- `take` with no upper bound compiles to `LIMIT -1 OFFSET n` on the `sql.sqlite`
-  target; SQLite rejects an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
+- `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
+  the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
+  which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`

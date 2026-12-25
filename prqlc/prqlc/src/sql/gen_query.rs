@@ -207,7 +207,7 @@ fn translate_select_pipeline(
         (limit.map(|l| fetch_of_i64(l, ctx)), None)
     } else {
         let limit = match limit {
-            None if offset.is_some() && ctx.dialect.offset_requires_limit() => Some(-1),
+            None if offset.is_some() => ctx.dialect.unbounded_limit(),
             limit => limit,
         };
         (None, limit.map(expr_of_i64))
@@ -1074,18 +1074,51 @@ mod test {
     }
 
     #[test]
-    fn test_sqlite_offset_without_limit() {
-        // SQLite rejects an `OFFSET` that doesn't follow a `LIMIT`
-        assert_snapshot!(crate::tests::compile(r#"
-        prql target:sql.sqlite
-        from t | take 2..
-        "#).unwrap(), @"
+    fn test_offset_without_limit() {
+        // SQLite, MySQL, BigQuery and Snowflake reject an `OFFSET` that
+        // doesn't follow a `LIMIT`
+        let unbounded = |target: &str| {
+            crate::tests::compile(&format!("prql target:sql.{target}\nfrom t | take 2..")).unwrap()
+        };
+        assert_snapshot!(unbounded("sqlite"), @"
         SELECT
           *
         FROM
           t
         LIMIT
-          -1 OFFSET 1
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("mysql"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("bigquery"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("snowflake"), @r#"
+        SELECT
+          *
+        FROM
+          "t"
+        LIMIT
+          9223372036854775807 OFFSET 1
+        "#);
+
+        // other dialects keep the bare `OFFSET`
+        assert_snapshot!(unbounded("postgres"), @"
+        SELECT
+          *
+        FROM
+          t OFFSET 1
         ");
 
         // a bounded range keeps its own `LIMIT`
@@ -1099,17 +1132,6 @@ mod test {
           t
         LIMIT
           3 OFFSET 1
-        ");
-
-        // other dialects keep the bare `OFFSET`
-        assert_snapshot!(crate::tests::compile(r#"
-        prql target:sql.postgres
-        from t | take 2..
-        "#).unwrap(), @"
-        SELECT
-          *
-        FROM
-          t OFFSET 1
         ");
     }
 }
