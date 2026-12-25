@@ -36,6 +36,11 @@
 
 **Fixes**:
 
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `take` before a `group {…} (take 1)` that compiles to `SELECT DISTINCT` now
   limits before deduplicating.
   `from t | select {a} | take 3 | group {a} (take 1)` previously compiled to
