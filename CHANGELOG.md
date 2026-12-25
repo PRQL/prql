@@ -36,6 +36,11 @@
 
 **Fixes**:
 
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - Referring to the same `let` value twice in one relation keeps both columns:
   `let x = 5` followed by `select {a = x, b = x}` compiled to `SELECT 5 AS b`,
   dropping `a`. (@prql-bot, #6710)

@@ -1,5 +1,5 @@
 baseURL: "https://prql-lang.org/"
-languageCode: en-us
+locale: en-us
 title: PRQL
 theme: prql-theme
 
