@@ -13,7 +13,6 @@ use crate::ir::rq::{
     fold_table, fold_transform, CId, Compute, Relation, RelationColumn, RelationKind,
     RelationalQuery, RqFold, TId, TableDecl, TableRef, Transform,
 };
-use crate::sql::pq::positional_mapping::PositionalMapper;
 use crate::utils::{IdGenerator, NameGenerator};
 use crate::{ir::pl::TableExternRef::LocalTable, Result};
 
@@ -34,8 +33,6 @@ pub struct AnchorContext {
     pub can_exclude: bool,
 
     pub relation_instances: HashMap<RIId, RelationInstance>,
-
-    pub positional_mapping: PositionalMapper,
 
     pub col_name: NameGenerator,
     pub table_name: NameGenerator,

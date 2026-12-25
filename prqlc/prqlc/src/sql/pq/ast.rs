@@ -117,6 +117,18 @@ pub enum SqlTransform<Rel = RIId, Super = rq::Transform> {
     },
 }
 
+impl<Rel, Super> SqlTransform<Rel, Super> {
+    /// Set operations match the columns of their two inputs by position.
+    pub fn is_set_operation(&self) -> bool {
+        matches!(
+            self,
+            SqlTransform::Union { .. }
+                | SqlTransform::Except { .. }
+                | SqlTransform::Intersect { .. }
+        )
+    }
+}
+
 impl<Rel> SqlTransform<Rel> {
     pub fn as_str(&self) -> &str {
         match self {

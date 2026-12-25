@@ -598,6 +598,8 @@ impl Lowerer {
             }
         };
 
+        let input_lineage = transform_call.input.lineage.clone();
+
         // lower input table
         self.lower_pipeline(*transform_call.input, closure_param)?;
 
@@ -670,6 +672,22 @@ impl Lowerer {
             pl::TransformKind::Append(bottom) => {
                 let mut bottom = self.lower_table_ref(*bottom)?;
                 bottom.prefer_cte = false;
+
+                // Columns are matched by position, so both relations have to be
+                // explicit about which columns they have.
+                let mut top = std::mem::take(&mut self.pipeline);
+                self.push_select(input_lineage, &mut top)?;
+                self.separate_repeated_columns(&mut top);
+                self.pipeline = top;
+
+                let mut table_buffer = std::mem::take(&mut self.table_buffer);
+                let bottom_table = table_buffer.iter_mut().find(|t| t.id == bottom.source);
+                if let Some(rq::RelationKind::Pipeline(transforms)) =
+                    bottom_table.map(|t| &mut t.relation.kind)
+                {
+                    self.separate_repeated_columns(transforms);
+                }
+                self.table_buffer = table_buffer;
 
                 self.pipeline.push(Transform::Append(bottom));
             }
@@ -744,8 +762,11 @@ impl Lowerer {
 
                     match &self.node_mapping[&input.id] {
                         LoweredTarget::Compute(_cid) => unreachable!(),
-                        LoweredTarget::Input(input_cols) => {
-                            let mut input_cols = input_cols
+                        LoweredTarget::Input(all_input_cols) => {
+                            let positions: HashMap<CId, usize> =
+                                all_input_cols.values().copied().collect();
+
+                            let mut input_cols = all_input_cols
                                 .iter()
                                 .filter(|(c, _)| match c {
                                     RelationColumn::Single(Some(name)) => !except.contains(name),
@@ -756,6 +777,17 @@ impl Lowerer {
 
                             for (col, (cid, _)) in input_cols {
                                 columns.push((col.clone(), *cid));
+                            }
+
+                            // Lineage lists the columns that have been referred to
+                            // before the rest, so restore the order of the input,
+                            // unless that's unknown and left to a `*`.
+                            if !all_input_cols.contains_key(&RelationColumn::Wildcard) {
+                                let start = columns
+                                    .iter()
+                                    .rposition(|(_, cid)| !positions.contains_key(cid))
+                                    .map_or(0, |i| i + 1);
+                                columns[start..].sort_by_key(|(_, cid)| positions[cid]);
                             }
                         }
                     }
@@ -769,6 +801,31 @@ impl Lowerer {
         transforms.push(Transform::Select(cids));
 
         Ok(cols)
+    }
+
+    /// Gives each repeat of a column in the final Select, as in `select {a, a}`,
+    /// a [CId] of its own, so it isn't dropped as redundant. The last one keeps
+    /// the original, since that's the one that can be referenced by name.
+    fn separate_repeated_columns(&mut self, transforms: &mut Vec<Transform>) {
+        let Some(Transform::Select(mut cids)) = transforms.pop() else {
+            unreachable!("a relation always ends with a Select")
+        };
+        for i in 0..cids.len() {
+            if cids[i + 1..].contains(&cids[i]) {
+                let id = self.cid.gen();
+                transforms.push(Transform::Compute(rq::Compute {
+                    id,
+                    expr: rq::Expr {
+                        kind: rq::ExprKind::ColumnRef(cids[i]),
+                        span: None,
+                    },
+                    window: None,
+                    is_aggregation: false,
+                }));
+                cids[i] = id;
+            }
+        }
+        transforms.push(Transform::Select(cids));
     }
 
     fn declare_as_columns(&mut self, exprs: pl::Expr, is_aggregation: bool) -> Result<Vec<CId>> {
@@ -1196,13 +1253,14 @@ fn try_extract_sql_columns(
         return columns;
     }
 
-    columns
+    // keep the order of the SQL, since the columns might be matched by position
+    sql_columns
         .into_iter()
-        .filter(|column| matches!(column, RelationColumn::Single(_)))
+        .map(|col| RelationColumn::Single(Some(col)))
         .chain(
-            sql_columns
+            columns
                 .into_iter()
-                .map(|col| RelationColumn::Single(Some(col))),
+                .filter(|column| matches!(column, RelationColumn::Single(_))),
         )
         .collect()
 }
