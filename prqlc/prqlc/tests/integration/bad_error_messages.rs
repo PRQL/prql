@@ -177,6 +177,23 @@ fn nested_groups() {
 }
 
 #[test]
+fn just_std() {
+    assert_snapshot!(compile(r###"
+    std
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:5 ]
+       │
+     2 │     std
+       │     ─┬─
+       │      ╰─── expected a table or query, but found module `std`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.std`
+    ───╯
+    ");
+}
+
+#[test]
 fn interpolation_span_after_escapes_or_triple_quotes() {
     // The label should point at `foo`, but the interpolation's spans are
     // computed from the decoded string at a fixed `+ 2` offset from the token,
