@@ -17,7 +17,7 @@ use crate::ir::rq::{
     self, CId, RelationColumn, RelationLiteral, RelationalQuery, TId, TableDecl, Transform,
 };
 use crate::pr::TyTupleField;
-use crate::semantic::write_pl;
+use crate::semantic::{write_pl, NS_DEFAULT_DB, NS_THAT, NS_THIS};
 use crate::utils::{toposort, IdGenerator};
 use crate::{Error, Reason, Result, Span, WithErrorInfo};
 
@@ -294,7 +294,7 @@ impl Lowerer {
                 let tid = *self
                     .table_mapping
                     .get(&fq_table_name)
-                    .ok_or_else(|| Error::new_bug(4474))?;
+                    .ok_or_else(|| self.not_a_table_error(&fq_table_name, id))?;
 
                 log::debug!("lowering an instance of table {fq_table_name} (id={id})...");
 
@@ -486,6 +486,37 @@ impl Lowerer {
                 return Err(error.with_span(expr.span));
             }
         })
+    }
+
+    /// Error for a name that resolved to something other than a table, such as
+    /// a module, but is used as one.
+    fn not_a_table_error(&self, ident: &Ident, id: usize) -> Error {
+        let name = ident.iter().join(".");
+        let decl = self.root_mod.module.get(ident);
+        let is_module = decl.is_some_and(|d| d.kind.is_module());
+
+        let error = Error::new(Reason::Expected {
+            who: None,
+            expected: "a table or query".to_string(),
+            found: if is_module {
+                format!("module `{name}`")
+            } else {
+                format!("`{name}`")
+            },
+        })
+        .with_span(get_span_of_id(self, Some(id)));
+
+        // `this` and `that` mean the current relation, rather than a table
+        let is_relation_name = [NS_THIS, NS_THAT].contains(&name.as_str());
+        if !is_module || is_relation_name || ident.starts_with_part(NS_DEFAULT_DB) {
+            return error;
+        }
+        // Suggest a variable, since `from default_db.x` refers to `x` in a
+        // schema named `default_db`.
+        let table = Ident::from_path(vec![NS_DEFAULT_DB, &ident.name]);
+        error.push_hint(format!(
+            "a table of that name can be declared with `let t = {table}`"
+        ))
     }
 
     fn redirect_mappings(&mut self, redirects: HashMap<CId, CId>) {

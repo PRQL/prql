@@ -1169,3 +1169,131 @@ fn test_non_transform_applied_to_relation() {
     ───╯
     ");
 }
+
+#[test]
+fn just_std() {
+    assert_snapshot!(compile(r###"
+    std
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:5 ]
+       │
+     2 │     std
+       │     ─┬─
+       │      ╰─── expected a table or query, but found module `std`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.std`
+    ───╯
+    ");
+}
+
+// https://github.com/PRQL/prql/issues/4474
+#[test]
+fn module_as_relation() {
+    assert_snapshot!(compile("
+    from `math`
+    select c
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :2:10 ]
+       │
+     2 │     from `math`
+       │          ───┬──
+       │             ╰──── expected a table or query, but found module `std.math`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.math`
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from employees
+    join m=math (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:12 ]
+       │
+     3 │     join m=math (==id)
+       │            ──┬─
+       │              ╰─── expected a table or query, but found module `std.math`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.math`
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    module foo { let a = 5 }
+    from employees | append foo
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:29 ]
+       │
+     3 │     from employees | append foo
+       │                             ─┬─
+       │                              ╰─── expected a table or query, but found module `foo`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.foo`
+    ───╯
+    ");
+
+    // Through a variable
+    assert_snapshot!(compile("
+    let x = std.math
+    from x
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :2:13 ]
+       │
+     2 │     let x = std.math
+       │             ────┬───
+       │                 ╰───── expected a table or query, but found module `std.math`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.math`
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from employees
+    join this (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:10 ]
+       │
+     3 │     join this (==id)
+       │          ──┬─
+       │            ╰─── expected a table or query, but found `this`
+    ───╯
+    ");
+
+    // Unused, so not an error
+    assert_snapshot!(compile("
+    let unused = (from math | take 3)
+    from employees
+    ").unwrap(), @"
+    SELECT
+      *
+    FROM
+      employees
+    ");
+
+    // As the hint suggests
+    assert_snapshot!(compile("
+    let t = default_db.math
+    from employees
+    join t (==id)
+    select {employees.id, t.c}
+    ").unwrap(), @"
+    WITH
+    t AS (
+      SELECT
+        *
+      FROM
+        math
+    )
+    SELECT
+      employees.id,
+      t.c
+    FROM
+      employees
+      INNER JOIN t ON employees.id = t.id
+    ");
+}
