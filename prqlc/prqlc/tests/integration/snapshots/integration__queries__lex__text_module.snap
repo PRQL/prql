@@ -19,7 +19,7 @@ Tokens(
         44..45: NewLine,
         49..65: Ident("title_and_spaces"),
         66..67: Control('='),
-        68..82: Interpolation('f', "  {title}  "),
+        68..82: Interpolation('f', "  {title}  ", SourceShifts([])),
         82..83: Control(','),
         83..84: NewLine,
         88..91: Ident("low"),

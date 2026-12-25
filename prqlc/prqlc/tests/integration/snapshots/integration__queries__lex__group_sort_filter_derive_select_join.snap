@@ -6,7 +6,7 @@ input_file: prqlc/prqlc/tests/integration/queries/group_sort_filter_derive_selec
 Tokens(
     [
         0..0: Start,
-        0..46: Interpolation('s', "SELECT album_id,title,artist_id FROM albums"),
+        0..46: Interpolation('s', "SELECT album_id,title,artist_id FROM albums", SourceShifts([])),
         46..47: NewLine,
         47..52: Ident("group"),
         53..54: Control('{'),
@@ -69,7 +69,7 @@ Tokens(
         307..308: Control(':'),
         308..312: Ident("left"),
         313..314: Control('('),
-        315..367: Interpolation('s', "SELECT artist_id,name as artist_name FROM artists"),
+        315..367: Interpolation('s', "SELECT artist_id,name as artist_name FROM artists", SourceShifts([])),
         368..369: Control(')'),
         370..371: Control('('),
         371..375: Ident("this"),

@@ -36,7 +36,7 @@ Tokens(
         136..137: NewLine,
         141..145: Literal(Boolean(true)),
         146..148: ArrowFat,
-        149..168: Interpolation('f', "unknown composer"),
+        149..168: Interpolation('f', "unknown composer", SourceShifts([])),
         168..169: NewLine,
         169..170: Control(']'),
         170..171: NewLine,

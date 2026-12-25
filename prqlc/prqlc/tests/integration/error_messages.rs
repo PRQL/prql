@@ -1169,3 +1169,71 @@ fn test_non_transform_applied_to_relation() {
     ───╯
     ");
 }
+
+#[test]
+fn interpolation_span_after_escapes_or_triple_quotes() {
+    // The label points at `foo` in the source, where an escape sequence is
+    // longer than the char it decodes to, and there can be three opening quotes.
+    assert_snapshot!(compile(r#"
+    from t
+    select {x}
+    derive {y = f"\t\t\t\t{foo}"}
+    "#).unwrap_err(), @r#"
+    Error:
+       ╭─[ :4:28 ]
+       │
+     4 │     derive {y = f"\t\t\t\t{foo}"}
+       │                            ─┬─
+       │                             ╰─── Unknown name `foo`
+       │
+       │ Help: available columns: t.x
+    ───╯
+    "#);
+
+    assert_snapshot!(compile(r#"
+    from t
+    select {x}
+    derive {y = s"""aaaa{foo}"""}
+    "#).unwrap_err(), @r#"
+    Error:
+       ╭─[ :4:26 ]
+       │
+     4 │     derive {y = s"""aaaa{foo}"""}
+       │                          ─┬─
+       │                           ╰─── Unknown name `foo`
+       │
+       │ Help: available columns: t.x
+    ───╯
+    "#);
+
+    // Escapes that decode to one char from several, and non-ASCII text
+    assert_snapshot!(compile(r#"
+    from t
+    select {x}
+    filter s"\u{1F600}\x41é\"{x}\"{foo} > 1"
+    "#).unwrap_err(), @r#"
+    Error:
+       ╭─[ :4:36 ]
+       │
+     4 │     filter s"\u{1F600}\x41é\"{x}\"{foo} > 1"
+       │                                    ─┬─
+       │                                     ╰─── Unknown name `foo`
+       │
+       │ Help: available columns: t.x
+    ───╯
+    "#);
+
+    // A syntax error inside the string
+    assert_snapshot!(compile(r#"
+    from t
+    derive {y = f"""\t{!}"""}
+    "#).unwrap_err(), @r#"
+    Error:
+       ╭─[ :3:24 ]
+       │
+     3 │     derive {y = f"""\t{!}"""}
+       │                        ┬
+       │                        ╰── expected '{' or interpolated string variable, but found "!"
+    ───╯
+    "#);
+}

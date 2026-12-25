@@ -314,7 +314,7 @@ fn interpolated_strings() {
     assert_debug_snapshot!(test_interpolation_tokens(r#"s"Hello {name}""#), @r#"
     Tokens(
         [
-            0..15: Interpolation('s', "Hello {name}"),
+            0..15: Interpolation('s', "Hello {name}", SourceShifts([])),
         ],
     )
     "#);
@@ -323,7 +323,7 @@ fn interpolated_strings() {
     assert_debug_snapshot!(test_interpolation_tokens(r#"s"""SELECT * FROM table WHERE id = {id}""" "#), @r#"
     Tokens(
         [
-            0..42: Interpolation('s', "SELECT * FROM table WHERE id = {id}"),
+            0..42: Interpolation('s', "SELECT * FROM table WHERE id = {id}", SourceShifts([(0, 2)])),
         ],
     )
     "#);
@@ -332,7 +332,16 @@ fn interpolated_strings() {
     assert_debug_snapshot!(test_interpolation_tokens(r#"s"SELECT \"col1 foo\"""#), @r#"
     Tokens(
         [
-            0..22: Interpolation('s', "SELECT \"col1 foo\""),
+            0..22: Interpolation('s', "SELECT \"col1 foo\"", SourceShifts([(8, 1), (17, 1)])),
+        ],
+    )
+    "#);
+
+    // Escapes of different lengths inside triple quotes
+    assert_debug_snapshot!(test_interpolation_tokens(r#"f"""\t\u{1F600}é\é{x}""""#), @r#"
+    Tokens(
+        [
+            0..26: Interpolation('f', "\t😀éé{x}", SourceShifts([(0, 2), (1, 1), (2, 8), (4, 1)])),
         ],
     )
     "#);

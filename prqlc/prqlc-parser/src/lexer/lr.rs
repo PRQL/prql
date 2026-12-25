@@ -33,7 +33,11 @@ pub enum TokenKind {
         bind_left: bool,
         bind_right: bool,
     },
-    Interpolation(char, String),
+    /// An s-string or f-string: its prefix, its content with escapes decoded, and
+    /// how to map that content back to the source.
+    // `SourceShifts` only serves error labels, so it isn't part of the
+    // serialized token; a deserialized one has an empty value.
+    Interpolation(char, String, #[serde(skip)] SourceShifts),
 
     /// single-char control tokens
     Control(char),
@@ -73,6 +77,31 @@ pub enum TokenKind {
     /// A token we manually insert at the start of the input, which later stages
     /// can treat as a newline.
     Start,
+}
+
+/// Maps chars of an interpolated string's decoded content to the source, which
+/// is longer where it has an escape sequence or more than one opening quote.
+///
+/// Each `(index, extra)` says that the source has `extra` more chars than the
+/// content does, somewhere before the content's char at `index`. It's empty for
+/// a string with one opening quote and no escapes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceShifts(pub Vec<(usize, usize)>);
+
+impl SourceShifts {
+    /// The offset, in chars from the start of the token, of the content's char
+    /// at `index`.
+    pub fn source_offset(&self, index: usize) -> usize {
+        // The prefix and one opening quote
+        let base = 2;
+        let extra: usize = self
+            .0
+            .iter()
+            .take_while(|(at, _)| *at <= index)
+            .map(|(_, extra)| extra)
+            .sum();
+        base + index + extra
+    }
 }
 
 #[derive(
@@ -267,7 +296,7 @@ impl std::fmt::Display for TokenKind {
                 if *bind_left { "" } else { " " },
                 if *bind_right { "" } else { " " }
             ),
-            TokenKind::Interpolation(c, s) => {
+            TokenKind::Interpolation(c, s, _) => {
                 write!(f, "{c}\"{s}\"")
             }
             TokenKind::Comment(s) => {

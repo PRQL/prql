@@ -93,7 +93,7 @@ fn highlight_token_kind(token: &TokenKind) -> String {
             bind_left,
             bind_right,
         } => output.push_str(&highlight_range(*bind_left, *bind_right, 0)),
-        TokenKind::Interpolation(_, _) => output.push_str(&format!("{}", token.yellow())),
+        TokenKind::Interpolation(..) => output.push_str(&format!("{}", token.yellow())),
         TokenKind::Control(char) => output.push(*char),
         TokenKind::ArrowThin
         | TokenKind::ArrowFat

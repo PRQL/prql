@@ -4,7 +4,7 @@ use chumsky::extra;
 use chumsky::prelude::*;
 use chumsky::Parser;
 
-use self::lr::{Literal, Token, TokenKind, Tokens, ValueAndUnit};
+use self::lr::{Literal, SourceShifts, Token, TokenKind, Tokens, ValueAndUnit};
 use crate::error::{Error, ErrorSource, Reason, WithErrorInfo};
 
 pub mod lr;
@@ -263,8 +263,8 @@ fn interpolation<'a>() -> impl Parser<'a, ParserInput<'a>, TokenKind, ParserErro
     // modifies error spans during error recovery, and there's no way to prevent this from
     // custom parsers.
     one_of("sf")
-        .then(quoted_string(true))
-        .map(|(c, s)| TokenKind::Interpolation(c, s))
+        .then(quoted_string_with_shifts(true))
+        .map(|(c, (s, shifts))| TokenKind::Interpolation(c, s, shifts))
 }
 
 fn whitespace<'a>() -> impl Parser<'a, ParserInput<'a>, (), ParserError<'a>> {
@@ -672,11 +672,17 @@ fn value_and_unit<'a>() -> impl Parser<'a, ParserInput<'a>, Literal, ParserError
 pub fn quoted_string<'a>(
     escaped: bool,
 ) -> impl Parser<'a, ParserInput<'a>, String, ParserError<'a>> {
+    quoted_string_with_shifts(escaped).map(|(s, _)| s)
+}
+
+fn quoted_string_with_shifts<'a>(
+    escaped: bool,
+) -> impl Parser<'a, ParserInput<'a>, (String, SourceShifts), ParserError<'a>> {
     choice((
         multi_quoted_string(&'"', escaped),
         multi_quoted_string(&'\'', escaped),
     ))
-    .map(|chars| chars.into_iter().collect())
+    .map(|(chars, shifts)| (chars.into_iter().collect(), shifts))
 }
 
 // Helper function to parse escape sequences
@@ -768,7 +774,7 @@ fn parse_escape_sequence<'a>(
 fn multi_quoted_string<'a>(
     quote: &char,
     escaping: bool,
-) -> impl Parser<'a, ParserInput<'a>, Vec<char>, ParserError<'a>> {
+) -> impl Parser<'a, ParserInput<'a>, (Vec<char>, SourceShifts), ParserError<'a>> {
     let quote_char = *quote;
 
     custom(move |input| {
@@ -792,11 +798,15 @@ fn multi_quoted_string<'a>(
 
         // Even number of quotes -> empty string
         if open_count % 2 == 0 {
-            return Ok(vec![]);
+            return Ok((vec![], SourceShifts::default()));
         }
 
         // Odd number of quotes -> parse content until we find the closing delimiter
         let mut result = Vec::new();
+        let mut shifts = Vec::new();
+        if open_count > 1 {
+            shifts.push((0, open_count - 1));
+        }
 
         loop {
             // Save position to potentially rewind
@@ -816,7 +826,7 @@ fn multi_quoted_string<'a>(
 
             // If we matched the full delimiter, we're done
             if close_count == open_count {
-                return Ok(result);
+                return Ok((result, SourceShifts(shifts)));
             }
 
             // Not the delimiter - rewind and consume one content character
@@ -826,8 +836,12 @@ fn multi_quoted_string<'a>(
                 Some(ch) => {
                     // Handle escape sequences if escaping is enabled
                     if escaping && ch == '\\' {
+                        let after_backslash = input.cursor();
                         let escaped = parse_escape_sequence(input, quote_char);
                         result.push(escaped);
+
+                        let extra = input.slice_since(&after_backslash..).chars().count();
+                        shifts.push((result.len(), extra));
                     } else {
                         result.push(ch);
                     }
