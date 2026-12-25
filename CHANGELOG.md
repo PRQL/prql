@@ -430,6 +430,8 @@
   `derive {total = total * 0}`, is the one a later step reads. It previously
   read the original column in DuckDB and SQLite, and was ambiguous in Postgres.
   (@max-sixty, #6727)
+- On `sql.clickhouse`, a column is qualified when an alias in the same SELECT
+  has its name. (@max-sixty, #6738)
 
 **Documentation**:
 
