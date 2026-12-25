@@ -20,7 +20,7 @@ pub(super) fn try_into_exprs(
     ctx: &mut Context,
     span: Option<Span>,
 ) -> Result<Vec<sql_ast::Expr>> {
-    let (cids, excluded) = translate_wildcards(&ctx.anchor, cids);
+    let (cids, excluded) = translate_wildcards(&ctx.anchor, cids, false);
 
     let mut res = Vec::new();
     for cid in cids {
@@ -59,7 +59,23 @@ type Excluded = HashMap<CId, HashSet<CId>>;
 /// - wildcard means "other columns that we don't have the knowledge of"
 /// - star means "all columns of the table"
 ///
-pub(super) fn translate_wildcards(ctx: &AnchorContext, cols: Vec<CId>) -> (Vec<CId>, Excluded) {
+/// With `keep_renamed`, a star doesn't stand in for a column that has to be selected under
+/// a name other than the one it has in its table.
+pub(super) fn translate_wildcards(
+    ctx: &AnchorContext,
+    cols: Vec<CId>,
+    keep_renamed: bool,
+) -> (Vec<CId>, Excluded) {
+    let covered_by_star = |cid: &CId| {
+        !keep_renamed
+            || match (&ctx.column_decls[cid], ctx.column_names.get(cid)) {
+                (ColumnDecl::RelationColumn(_, _, RelationColumn::Single(name)), Some(alias)) => {
+                    name.as_ref() == Some(alias)
+                }
+                _ => true,
+            }
+    };
+
     let mut star = None;
     let mut excluded: Excluded = HashMap::new();
 
@@ -85,6 +101,7 @@ pub(super) fn translate_wildcards(ctx: &AnchorContext, cols: Vec<CId>) -> (Vec<C
         // don't use cols that have been included by preceding star
         let in_star = star
             .as_mut()
+            .filter(|_| covered_by_star(&cid))
             .map(|s: &mut (CId, HashSet<CId>)| s.1.remove(&cid))
             .unwrap_or_default();
         if in_star {
@@ -96,15 +113,17 @@ pub(super) fn translate_wildcards(ctx: &AnchorContext, cols: Vec<CId>) -> (Vec<C
                 exclude(&mut star, &mut excluded);
 
                 let relation_instance = &ctx.relation_instances[riid];
-                let mut in_star: HashSet<_> =
-                    relation_instance.original_cids.iter().cloned().collect();
+                let mut in_star: HashSet<_> = (relation_instance.original_cids.iter())
+                    .chain(&relation_instance.hidden_cids)
+                    .cloned()
+                    .collect();
                 in_star.remove(&cid);
                 star = Some((cid, in_star));
 
                 // remove preceding cols that will be included with this star
                 if let Some((_, in_star)) = &mut star {
                     while let Some(prev) = output.pop() {
-                        if !in_star.remove(&prev) {
+                        if !covered_by_star(&prev) || !in_star.remove(&prev) {
                             output.push(prev);
                             break;
                         }
@@ -210,7 +229,7 @@ pub(super) fn translate_select_items(
     Ok(res)
 }
 
-fn translate_exclude(
+pub(super) fn translate_exclude(
     ctx: &mut Context,
     excluded: HashSet<CId>,
 ) -> Option<WildcardAdditionalOptions> {

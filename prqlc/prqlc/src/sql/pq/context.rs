@@ -82,6 +82,9 @@ pub struct RelationInstance {
 
     /// All of cids pulled in when using a wildcard
     pub original_cids: Vec<CId>,
+
+    /// Columns that the relation contains only because it is sorted by them.
+    pub hidden_cids: Vec<CId>,
 }
 
 impl RelationStatus {
@@ -173,6 +176,7 @@ impl AnchorContext {
             table_ref,
             cid_redirects,
             original_cids,
+            hidden_cids: Vec::new(),
         };
 
         self.relation_instances.insert(riid, relation_instance);

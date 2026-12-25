@@ -945,29 +945,22 @@ pub(super) fn translate_cid(cid: rq::CId, ctx: &mut Context) -> Result<ExprOrSou
         })
     } else {
         // translate into ident
-        let column_decl = &&ctx.anchor.column_decls[&cid];
-
-        let table_name = if let ColumnDecl::RelationColumn(riid, _, _) = column_decl {
-            let t = &ctx.anchor.relation_instances[riid];
-            Some(t.table_ref.name.clone().unwrap())
-        } else {
-            None
-        };
-
-        let column = match &column_decl {
-            ColumnDecl::RelationColumn(_, _, rq::RelationColumn::Wildcard) => {
-                translate_star(ctx, None)?
+        let (table_name, column) = match &ctx.anchor.column_decls[&cid] {
+            ColumnDecl::RelationColumn(riid, _, col) => {
+                // The column still goes by its name in the relation, even if the
+                // projection gives it another one.
+                let column = match col.clone() {
+                    rq::RelationColumn::Wildcard => translate_star(ctx, None)?,
+                    rq::RelationColumn::Single(name) => name.unwrap(),
+                };
+                let t = &ctx.anchor.relation_instances[riid];
+                (Some(t.table_ref.name.clone().unwrap()), column)
             }
-
-            // This is qualified with the table, so it takes the column's name
-            // there, even if the projection gives it another.
-            ColumnDecl::RelationColumn(_, _, rq::RelationColumn::Single(Some(name))) => {
-                name.clone()
-            }
-
-            _ => {
+            ColumnDecl::Compute(_) => {
                 let name = ctx.anchor.column_names.get(&cid).cloned();
-                name.expect("name of this column has not been to be set before generating SQL")
+                let name =
+                    name.expect("name of this column has not been to be set before generating SQL");
+                (None, name)
             }
         };
 
@@ -1267,6 +1260,12 @@ fn try_into_window_frame(frame: WindowFrame<rq::Expr>) -> Result<sql_ast::Window
             WindowFrameBound::Following(None)
         }),
     })
+}
+
+/// Whether an expression of `ORDER BY` is a constant. This has no effect on the
+/// order, but a number would be read as the position of a column.
+pub(super) fn is_constant_sort(sort: &OrderByExpr) -> bool {
+    matches!(sort.expr, sql_ast::Expr::Value(_)) || sort.expr.to_string().parse::<f64>().is_ok()
 }
 
 pub(super) fn translate_column_sort(

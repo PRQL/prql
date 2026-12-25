@@ -3,7 +3,7 @@
 //! Infers and propagates [SqlTransform::Sort]s through pipelines and assigns
 //! human-readable names to CTEs and relation variables.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use itertools::Itertools;
 
@@ -11,7 +11,7 @@ use super::anchor::CidRedirector;
 use super::ast::*;
 use crate::ir::generic::ColumnSort;
 use crate::ir::pl::Ident;
-use crate::ir::rq::{CId, ExprKind, RelationColumn, RqFold, TId};
+use crate::ir::rq::{CId, RelationColumn, RqFold, TId};
 use crate::sql::pq::context::{ColumnDecl, RIId};
 use crate::sql::Context;
 use crate::Result;
@@ -51,105 +51,64 @@ struct SortingInference<'a> {
 }
 
 impl SortingInference<'_> {
-    /// Prepares the last sorting that will be appended to the pipeline of the `SqlQuery` by
-    /// `fold_sql_query`. It does so by reverting all columns in the sorting to their very first
-    /// form, and then transforming their value in the final select, while applying
-    /// renaming/aliasing when possible. This cannot be done directly in `fold_sql_transforms`
-    /// because renames are not considered to be SQL transforms.
-    fn alias_last_sorting(&mut self, mut last_sorting: Sorting, final_select: &[CId]) -> Sorting {
-        log::debug!("unaliasing last sorting: {last_sorting:?}");
-        let redirects = self
-            .ctx
-            .anchor
-            .relation_instances
-            .iter()
-            .map(|(riid, rel_inst)| (riid, &rel_inst.cid_redirects))
-            .collect::<HashMap<_, _>>();
-
-        // a map of column -> alias
-        let column_aliases = self
-            .ctx
-            .anchor
-            .column_decls
-            .values()
-            .filter_map(|col| {
-                if let ColumnDecl::Compute(compute) = col {
-                    if let ExprKind::ColumnRef(referenced_id) = compute.expr.kind {
-                        Some((referenced_id, compute.id))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            })
-            .collect::<HashMap<_, _>>();
-        log::debug!(".. column aliases: {column_aliases:?}");
-
-        // column -> list of tables that did a revert
-        let mut reverts: HashMap<CId, VecDeque<RIId>> = HashMap::new();
-        log::debug!(".. reverting all columns to their original value");
-        last_sorting.iter_mut().for_each(|sort| {
-            let mut riids = VecDeque::new();
-            let mut changed = true;
-            while changed {
-                changed = false;
-                if let Some(ColumnDecl::RelationColumn(riid, cid, _)) =
-                    self.ctx.anchor.column_decls.get(&sort.column)
-                {
-                    let cid_redirects = redirects[riid];
-                    for (source, target) in cid_redirects.iter() {
-                        if target == cid {
-                            log::debug!(
-                                ".. reverting {target:?} back to {source:?} via redirects of {riid:?}"
-                            );
-                            sort.column = *source;
-                            changed = true;
-                            riids.push_front(*riid);
-                            break;
-                        }
-                    }
+    /// Folds a relation whose order is not retained by the pipeline that uses it.
+    fn fold_unordered_rel(&mut self, rel: &mut RelationExpr) -> Result<()> {
+        match &mut rel.kind {
+            RelationExprKind::Ref(tid) => {
+                if let Some(cte) = self.ctes_sorting.get(tid) {
+                    let sorting = cte.sorting.clone();
+                    self.declare_sorting_columns(&sorting, &rel.riid);
                 }
             }
-            reverts.insert(sort.column, riids);
-        });
-        log::debug!(".. done reverting all columns to their original value: {last_sorting:?}");
+            RelationExprKind::SubQuery(sub) => {
+                // as with the main relation, its columns must stay as they are
+                let main_relation = std::mem::replace(&mut self.main_relation, true);
+                let is_sorted = matches!(sub, SqlRelation::AtomicPipeline(pipeline)
+                    if pipeline.iter().any(|t| t.is_sort()));
+                *sub = self.fold_sql_relation(sub.clone())?;
+                self.main_relation = main_relation;
 
-        log::debug!(".. reverting columns forward and aliasing them");
-        // reverting forward
-        last_sorting.iter_mut().for_each(|sort| {
-            let col_reverts = &reverts[&sort.column];
-            for riid in col_reverts {
-                if final_select.contains(&sort.column) {
-                    log::debug!(
-                        ".. sort column {:?} is in the final select columns, skip reverting",
-                        sort.column
-                    );
-                    return;
-                }
-                // try renaming
-                if column_aliases.contains_key(&sort.column) {
-                    let alias = column_aliases[&sort.column];
-                    log::debug!("..aliasing {:?} as {alias:?}", sort.column);
-                    sort.column = alias;
-                }
-                // try de-reverting with the target table
-                let cid_mappings = redirects[riid];
-                if cid_mappings.contains_key(&sort.column) {
-                    log::debug!(
-                        ".. reverting {:?} forward to {:?} via redirects of {riid:?} ({:?})",
-                        sort.column,
-                        cid_mappings[&sort.column],
-                        cid_mappings
-                    );
-                    sort.column = cid_mappings[&sort.column];
+                let sorting = std::mem::take(&mut self.last_sorting);
+                if let (true, SqlRelation::AtomicPipeline(pipeline)) = (is_sorted, sub) {
+                    pipeline.push(SqlTransform::Sort(sorting));
                 }
             }
-        });
+        }
+        Ok(())
+    }
 
-        log::debug!("aliased and reverted last sorting forward: {last_sorting:?}");
+    /// Makes sure that each column which a relation is sorted by has a counterpart in the
+    /// instance `riid` of that relation, so the sorting can refer to the instance.
+    fn declare_sorting_columns(&mut self, sorting: &Sorting, riid: &RIId) {
+        let anchor = &mut self.ctx.anchor;
+        for ColumnSort { column, .. } in sorting {
+            if anchor.relation_instances[riid]
+                .cid_redirects
+                .contains_key(column)
+            {
+                continue;
+            }
 
-        last_sorting
+            let col = RelationColumn::Single(anchor.ensure_column_name(*column).cloned());
+            let known = (anchor.relation_instances[riid].original_cids.iter())
+                .find(|cid| {
+                    matches!(&anchor.column_decls[cid],
+                        ColumnDecl::RelationColumn(_, _, c) if *c == col)
+                })
+                .copied();
+            let cid = known.unwrap_or_else(|| {
+                let cid = anchor.cid.gen();
+                let decl = ColumnDecl::RelationColumn(*riid, cid, col);
+                anchor.column_decls.insert(cid, decl);
+                anchor.ensure_column_name(cid);
+                cid
+            });
+            let instance = anchor.relation_instances.get_mut(riid).unwrap();
+            instance.cid_redirects.insert(*column, cid);
+            if known.is_none() {
+                instance.hidden_cids.push(cid);
+            }
+        }
     }
 }
 
@@ -166,23 +125,6 @@ struct CteSorting {
 
 impl RqFold for SortingInference<'_> {}
 
-/// Returns the CIds for the last SELECT statement in an AtomicPipeline CTE, or None if no such
-/// statement is found.
-fn find_last_select_for_cte(cte: &Cte) -> Option<&Vec<CId>> {
-    match &cte.kind {
-        CteKind::Normal(SqlRelation::AtomicPipeline(pipeline)) => {
-            pipeline.iter().rev().find_map(|transform| {
-                if let SqlTransform::Select(cids) = transform {
-                    Some(cids)
-                } else {
-                    None
-                }
-            })
-        }
-        _ => None,
-    }
-}
-
 impl PqFold for SortingInference<'_> {
     fn fold_sql_query(&mut self, query: SqlQuery) -> Result<SqlQuery> {
         let mut ctes = Vec::with_capacity(query.ctes.len());
@@ -190,65 +132,7 @@ impl PqFold for SortingInference<'_> {
         for cte in query.ctes {
             log::debug!("infer_sorts: {0:?}", cte.tid);
 
-            let last_select_before_fold = find_last_select_for_cte(&cte).cloned();
             let cte = self.fold_cte(cte)?;
-            let last_select_after_fold = find_last_select_for_cte(&cte);
-
-            // Checking if CTE folding has added some new columns to the CTE
-            match (last_select_before_fold.as_ref(), last_select_after_fold) {
-                (Some(before), Some(after)) if before != after => {
-                    let new_columns = after
-                        .iter()
-                        .filter(|cid| !before.contains(cid))
-                        .collect::<Vec<_>>();
-
-                    // if new columns are added, the relation instance needs to be updated
-                    if !new_columns.is_empty() {
-                        let mut cid_redirects_to_add = Vec::new();
-                        for old_cid in new_columns {
-                            let new_cid = self.ctx.anchor.cid.gen();
-                            let name = self.ctx.anchor.ensure_column_name(*old_cid).cloned();
-                            if let Some(name) = name.clone() {
-                                self.ctx.anchor.column_names.insert(new_cid, name);
-                            }
-
-                            let old_def = self.ctx.anchor.column_decls.get(old_cid).unwrap();
-                            let col = match old_def {
-                                ColumnDecl::RelationColumn(_, _, RelationColumn::Wildcard) => {
-                                    RelationColumn::Wildcard
-                                }
-                                _ => RelationColumn::Single(name),
-                            };
-
-                            cid_redirects_to_add.push((*old_cid, new_cid, col));
-                        }
-
-                        let (riid, relation_instance) = self
-                            .ctx
-                            .anchor
-                            .relation_instances
-                            .iter_mut()
-                            .find(|(_riid, rel_inst)| rel_inst.table_ref.source == cte.tid)
-                            .unwrap();
-
-                        cid_redirects_to_add
-                            .into_iter()
-                            .for_each(|(old_cid, new_cid, col)| {
-                                let def = ColumnDecl::RelationColumn(*riid, new_cid, col);
-
-                                self.ctx.anchor.column_decls.insert(new_cid, def);
-                                log::debug!(
-                                    "-- redirecting {old_cid:?} to {new_cid:?} for CTE {cte:?} (RIId: {riid:?})",
-                                    cte = cte.tid,
-                                    riid = riid
-                                );
-
-                                relation_instance.cid_redirects.insert(old_cid, new_cid);
-                            });
-                    }
-                }
-                _ => {}
-            }
 
             // store sorting to be used later in From references
             let sorting = std::mem::take(&mut self.last_sorting);
@@ -272,34 +156,7 @@ impl PqFold for SortingInference<'_> {
 
         // push a sort at the back of the main pipeline
         if let SqlRelation::AtomicPipeline(pipeline) = &mut main_relation {
-            let from_id = pipeline
-                .iter()
-                .find_map(|transform| match transform {
-                    SqlTransform::From(rel) => Some(rel.riid),
-                    _ => None,
-                })
-                .unwrap();
-
-            let final_select = pipeline
-                .iter()
-                .rev()
-                .find_map(|transform| match transform {
-                    SqlTransform::Select(select) => Some(select),
-                    _ => None,
-                })
-                .unwrap();
-            log::debug!("--== final select: {final_select:?}");
-
-            let unaliased_last_sorting = self.alias_last_sorting(last_sorting, final_select);
-            log::debug!("--== unaliased last sorting: {unaliased_last_sorting:?}");
-            let redirected_last_sorting = CidRedirector::redirect_sorts(
-                unaliased_last_sorting,
-                &from_id,
-                &mut self.ctx.anchor,
-            );
-            log::debug!("--== redirected last sorting: {redirected_last_sorting:?}");
-
-            pipeline.push(SqlTransform::Sort(redirected_last_sorting));
+            pipeline.push(SqlTransform::Sort(last_sorting));
         }
 
         Ok(SqlQuery {
@@ -330,6 +187,15 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
         let mut result = Vec::with_capacity(transforms.len() + 1);
 
         for mut transform in transforms {
+            // the order of these relations isn't used, but the columns are there
+            if let SqlTransform::Join { with: rel, .. }
+            | SqlTransform::Union { bottom: rel, .. }
+            | SqlTransform::Except { bottom: rel, .. }
+            | SqlTransform::Intersect { bottom: rel, .. } = &mut transform
+            {
+                self.fold_unordered_rel(rel)?;
+            }
+
             match transform {
                 SqlTransform::From(mut expr) => {
                     match expr.kind {
@@ -353,6 +219,7 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
                             expr.kind = RelationExprKind::SubQuery(rel);
                         }
                     }
+                    self.declare_sorting_columns(&sorting, &expr.riid);
                     sorting =
                         CidRedirector::redirect_sorts(sorting, &expr.riid, &mut self.ctx.anchor);
                     transform = SqlTransform::From(expr);
@@ -408,6 +275,21 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
                     sorting_from_distinct_on = true;
                     result.push(SqlTransform::Sort(sorting.clone()));
                 }
+
+                // Rows of the bottom relation have only the columns of the SELECT,
+                // so the result cannot be ordered by anything else.
+                SqlTransform::Union { .. }
+                | SqlTransform::Except { .. }
+                | SqlTransform::Intersect { .. } => {
+                    let select = result
+                        .iter()
+                        .find_map(|t| t.as_select())
+                        .expect("a set operation to follow a SELECT");
+                    let visible = (sorting.iter())
+                        .take_while(|s| select.contains(&s.column))
+                        .count();
+                    sorting.truncate(visible);
+                }
                 _ => {}
             }
             result.push(transform)
@@ -423,6 +305,16 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
                 let is_selected = select.contains(&cid);
                 if !is_selected {
                     log::debug!("adding {cid:?} to {select:?}");
+                    let anchor = &mut self.ctx.anchor;
+                    let name = anchor.ensure_column_name(cid).cloned();
+                    let is_taken = select.iter().any(|c| {
+                        let named = anchor.ensure_column_name(*c);
+                        named.is_some() && named == name.as_ref()
+                    });
+                    if is_taken {
+                        let name = anchor.col_name.gen();
+                        anchor.column_names.insert(cid, name);
+                    }
                     select.push(cid);
                 }
             }

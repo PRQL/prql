@@ -99,6 +99,18 @@ pub(super) fn split_off_back(
             break;
         }
 
+        // two `take`s can only be one LIMIT if they have the same order, which might
+        // differ even without a Sort between them, as a later `group` drops that
+        if let SqlTransform::Super(Transform::Take(take)) = &transform {
+            let has_other_order = curr_pipeline_rev.iter().any(|t| {
+                matches!(t, SqlTransform::Super(Transform::Take(later)) if later.sort != take.sort)
+            });
+            if has_other_order {
+                pipeline.push(transform);
+                break;
+            }
+        }
+
         // anchor and record all requirements
         let required = get_requirements(&transform, &following_transforms, &inputs_required);
         log::debug!(".. transform {} requires {required:?}", transform.as_str(),);
@@ -237,6 +249,15 @@ pub(super) fn anchor_split(
 
     log::debug!("split pipeline, first pipeline output: {cols_at_split:?}");
 
+    // columns that are either selected by a `*` or not at all
+    let selected = (atomic.iter()).find_map(|t| t.as_super().and_then(|t| t.as_select()));
+    let referenced = CidCollector::collect_references(&preceding, &atomic);
+    let only_in_star = |cid: &CId, ctx: &AnchorContext| {
+        !referenced.contains(cid)
+            && ctx.name_in_star(cid, cols_at_split).is_some()
+            && selected.is_some_and(|s| s.contains(cid) && ctx.name_in_star(cid, s).is_some())
+    };
+
     // redefine columns of the atomic pipeline
     let mut cid_redirects = HashMap::<CId, CId>::new();
     let mut new_columns = Vec::new();
@@ -245,19 +266,29 @@ pub(super) fn anchor_split(
     for old_cid in cols_at_split {
         let new_cid = ctx.cid.gen();
 
-        let old_name = ctx.ensure_column_name(*old_cid).cloned();
+        let output_name = ctx.ensure_column_name(*old_cid).cloned();
 
-        let mut new_name = old_name;
+        // A column that comes with a `*` goes by its name there, and only the last SELECT
+        // gives it the one it's output as
+        let mut new_name = output_name.clone();
+        if let Some(name) = ctx.name_in_star(old_cid, cols_at_split) {
+            ctx.column_names.insert(*old_cid, name.clone());
+            new_name = Some(name);
+        }
+        let is_output_renamed = new_name != output_name;
         if let Some(new) = &mut new_name {
             let is_hidden =
                 hidden_names.contains(new) && ctx.name_in_star(old_cid, cols_at_split).is_none();
-            if used_new_names.contains(new) || is_hidden {
+            let is_used = used_new_names.contains(new) && !only_in_star(old_cid, ctx);
+            if is_used || is_hidden {
                 *new = ctx.col_name.gen();
                 ctx.column_names.insert(*old_cid, new.clone());
             }
 
             used_new_names.insert(new.clone());
-            ctx.column_names.insert(new_cid, new.clone());
+            let name = output_name.filter(|_| is_output_renamed);
+            ctx.column_names
+                .insert(new_cid, name.unwrap_or_else(|| new.clone()));
         }
 
         let old_def = ctx.column_decls.get(old_cid).unwrap();
@@ -584,11 +615,15 @@ pub(super) fn get_requirements(
             // Since there is aggregation anyway, columns can have any complexity
             .allow_up_to(Complexity::highest()),
 
-        Super(Transform::Take(rq::Take { range, .. })) => [&range.start, &range.end]
+        Super(Transform::Take(rq::Take { range, sort, .. })) => [&range.start, &range.end]
             .into_iter()
             .flatten()
             .map(Requirements::from_expr)
-            .fold(Requirements::default(), Requirements::append),
+            .fold(
+                Requirements::from_cids(sort.iter().map(|s| &s.column))
+                    .allow_up_to(Complexity::Aggregation),
+                Requirements::append,
+            ),
 
         SqlTransform::Join { filter, .. } => Requirements::from_expr(filter),
 
@@ -665,6 +700,22 @@ impl CidCollector {
         collector.cids
     }
 
+    /// Collects the columns that `preceding` sorts by or that `atomic` uses for anything
+    /// but its SELECT.
+    fn collect_references(preceding: &[SqlTransform], atomic: &[SqlTransform]) -> Vec<CId> {
+        use SqlTransform::Super;
+
+        let sorts = (preceding.iter())
+            .filter(|t| matches!(t, Super(Transform::Sort(_)) | SqlTransform::Sort(_)));
+        let uses = (atomic.iter()).filter(|t| !matches!(t, Super(Transform::Select(_))));
+
+        let mut collector = CidCollector::default();
+        collector
+            .fold_sql_transforms(sorts.chain(uses).cloned().collect())
+            .unwrap();
+        collector.cids
+    }
+
     pub fn collect_t(t: Transform) -> (Transform, Vec<CId>) {
         let mut collector = CidCollector::default();
         let t = collector.fold_transform(t).unwrap();
@@ -676,6 +727,16 @@ impl RqFold for CidCollector {
     fn fold_cid(&mut self, cid: CId) -> Result<CId> {
         self.cids.push(cid);
         Ok(cid)
+    }
+}
+
+impl PqMapper<RIId, RIId, Transform, Transform> for CidCollector {
+    fn fold_rel(&mut self, rel: RIId) -> Result<RIId> {
+        Ok(rel)
+    }
+
+    fn fold_super(&mut self, sup: Transform) -> Result<Transform> {
+        self.fold_transform(sup)
     }
 }
 

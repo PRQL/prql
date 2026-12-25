@@ -56,4 +56,4 @@ FROM
   LEFT OUTER JOIN table_1 ON table_2.artist_id = table_1.artist_id
 ORDER BY
   table_2.artist_id,
-  table_2.new_album_count
+  table_2._expr_0

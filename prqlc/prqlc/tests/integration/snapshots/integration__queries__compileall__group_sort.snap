@@ -29,4 +29,4 @@ input_file: prqlc/prqlc/tests/integration/queries/group_sort.prql
  FROM
    table_1
  ORDER BY
-   d1
+   _expr_0
