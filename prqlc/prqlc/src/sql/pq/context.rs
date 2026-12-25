@@ -27,6 +27,9 @@ pub struct AnchorContext {
 
     pub relation_instances: HashMap<RIId, RelationInstance>,
 
+    /// Columns that have to be computed after any preceding `take`.
+    pub computed_after_take: HashSet<CId>,
+
     pub col_name: NameGenerator,
     pub table_name: NameGenerator,
 

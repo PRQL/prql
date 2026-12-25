@@ -7824,6 +7824,124 @@ fn test_append_select_repeated_column() {
 }
 
 #[test]
+fn test_append_nulls_bigquery() {
+    // BigQuery infers the type of a null only if it's in the SELECT of the set
+    // operation, rather than in one with ORDER BY or LIMIT (#5349).
+    assert_snapshot!(compile(r###"
+    prql target:sql.bigquery
+
+    from beers
+    select {name, price, brewing_date = null}
+    sort price
+    take 2
+    append (
+      from beers
+      select {name, price = null, brewing_date}
+      sort {-brewing_date}
+      take 2
+    )
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        name,
+        price
+      FROM
+        beers
+      ORDER BY
+        price
+      LIMIT
+        2
+    ),
+    table_2 AS (
+      SELECT
+        name,
+        brewing_date
+      FROM
+        beers
+      ORDER BY
+        brewing_date DESC
+      LIMIT
+        2
+    )
+    SELECT
+      name,
+      price,
+      NULL AS brewing_date
+    FROM
+      table_1
+    UNION ALL
+    SELECT
+      name,
+      NULL AS price,
+      brewing_date
+    FROM
+      table_2
+    ");
+
+    // This includes nulls that are declared after `take`.
+    assert_snapshot!(compile(r###"
+    prql target:sql.bigquery
+
+    from beers
+    select {name}
+    take 2
+    derive {brewing_date = null}
+    append (from beers | select {name, brewing_date})
+    "###).unwrap(), @"
+    WITH
+    table_1 AS (
+      SELECT
+        name
+      FROM
+        beers
+      LIMIT
+        2
+    )
+    SELECT
+      name,
+      NULL AS brewing_date
+    FROM
+      table_1
+    UNION ALL
+    SELECT
+      name,
+      brewing_date
+    FROM
+      beers
+    ");
+
+    // A null that is used before `take` stays in place.
+    assert_snapshot!(compile(r###"
+    prql target:sql.bigquery
+
+    from beers
+    select {name, brewing_date = null}
+    sort brewing_date
+    take 2
+    append (from beers | select {name, brewing_date})
+    "###).unwrap(), @"
+    (
+      SELECT
+        name,
+        NULL AS brewing_date
+      FROM
+        beers
+      ORDER BY
+        brewing_date
+      LIMIT
+        2
+    )
+    UNION ALL
+    SELECT
+      name,
+      brewing_date
+    FROM
+      beers
+    ");
+}
+
+#[test]
 fn test_append_with_cte() {
     // Regression test for issue #5494 - append with CTEs (let statements)
     assert_snapshot!(compile(r###"

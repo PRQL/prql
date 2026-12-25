@@ -273,6 +273,13 @@ pub(super) trait DialectHandler: Any + Debug {
         true
     }
 
+    /// Whether a `NULL` is given the type of the column that it is matched with in
+    /// a set operation only when it's written in the operand's own SELECT, and
+    /// not in one that has an ORDER BY or a LIMIT.
+    fn set_ops_need_top_level_nulls(&self) -> bool {
+        false
+    }
+
     /// Support or EXCEPT ALL.
     /// When not supported, fallback to anti join.
     fn except_all(&self) -> bool {
@@ -702,6 +709,11 @@ impl DialectHandler for BigQueryDialect {
 
     fn set_ops_distinct(&self) -> bool {
         // https://cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#set_operators
+        true
+    }
+
+    fn set_ops_need_top_level_nulls(&self) -> bool {
+        // https://cloud.google.com/bigquery/docs/reference/standard-sql/conversion_rules#supertypes
         true
     }
 

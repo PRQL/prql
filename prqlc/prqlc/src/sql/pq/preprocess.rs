@@ -5,7 +5,7 @@ use itertools::Itertools;
 
 use super::anchor::{infer_complexity, CidCollector, Complexity};
 use super::ast::*;
-use super::context::RelationInstance;
+use super::context::{RelationAdapter, RelationInstance, RelationStatus};
 
 use crate::ir::generic::{ColumnSort, SortDirection, WindowFrame, WindowKind};
 use crate::ir::pl::{JoinSide, Literal};
@@ -25,6 +25,7 @@ pub(in crate::sql) fn preprocess(
     ctx: &mut Context,
 ) -> Result<Vec<SqlTransform>> {
     Ok(pipeline)
+        .map(|p| pull_up_nulls(p, ctx))
         .and_then(normalize)
         .and_then(|p| wrap(p, ctx))
         .and_then(|p| prune_inputs(p, ctx))
@@ -32,7 +33,7 @@ pub(in crate::sql) fn preprocess(
         .and_then(|p| union(p, ctx))
         .and_then(|p| except(p, ctx))
         .and_then(|p| intersect(p, ctx))
-        .map(reorder)
+        .map(|p| reorder(p, &ctx.anchor.computed_after_take))
         .inspect(|p| {
             debug::log_entry(|| debug::DebugEntryKind::ReprPqEarly(p.clone()));
         })
@@ -606,7 +607,10 @@ fn collect_equals(expr: &Expr) -> Option<(Vec<&Expr>, Vec<&Expr>)> {
 /// - the transform order in SQL requires Computes to be before Filter. This
 ///   can be circumvented by materializing the column earlier in the pipeline,
 ///   which is done in this function.
-pub(in crate::sql) fn reorder(mut pipeline: Vec<SqlTransform>) -> Vec<SqlTransform> {
+fn reorder(
+    mut pipeline: Vec<SqlTransform>,
+    computed_after_take: &HashSet<CId>,
+) -> Vec<SqlTransform> {
     use SqlTransform::Super;
     use Transform::*;
 
@@ -636,7 +640,9 @@ pub(in crate::sql) fn reorder(mut pipeline: Vec<SqlTransform>) -> Vec<SqlTransfo
                 Super(Sort(_)) => true,
 
                 // reorder if col decl is plain
-                Super(Take(_)) if infer_complexity(compute) == Complexity::Plain => true,
+                Super(Take(_)) if infer_complexity(compute) == Complexity::Plain => {
+                    !computed_after_take.contains(&compute.id)
+                }
 
                 // don't reorder by default
                 _ => false,
@@ -657,6 +663,79 @@ pub(in crate::sql) fn reorder(mut pipeline: Vec<SqlTransform>) -> Vec<SqlTransfo
 ///   This is needed to simplify code for Except and for compiling to IS NULL.
 pub(in crate::sql) fn normalize(pipeline: Vec<Transform>) -> Result<Vec<Transform>> {
     Normalizer {}.fold_transforms(pipeline)
+}
+
+/// Declares null columns of appended relations after any `take`, for dialects
+/// that would otherwise not infer their type (#5349). The `take` then goes into
+/// a CTE and the nulls into the SELECT of the set operation.
+fn pull_up_nulls(pipeline: Vec<Transform>, ctx: &mut Context) -> Vec<Transform> {
+    if !ctx.dialect.set_ops_need_top_level_nulls() {
+        return pipeline;
+    }
+
+    let mut res = Vec::with_capacity(pipeline.len());
+    for transform in pipeline {
+        if let Transform::Append(bottom) = &transform {
+            let pulled_up = &mut ctx.anchor.computed_after_take;
+            pull_up_nulls_of_operand(&mut res, pulled_up);
+
+            let bottom = ctx
+                .anchor
+                .table_decls
+                .get_mut(&bottom.source)
+                .expect("bad RQ ids");
+            if let RelationStatus::NotYetDefined(RelationAdapter::Rq(relation)) =
+                &mut bottom.relation
+            {
+                if let rq::RelationKind::Pipeline(pipeline) = &mut relation.kind {
+                    pull_up_nulls_of_operand(pipeline, pulled_up);
+                }
+            }
+        }
+        res.push(transform);
+    }
+    res
+}
+
+/// Moves computes of null to just before the final Select, if there is a `take`.
+fn pull_up_nulls_of_operand(pipeline: &mut Vec<Transform>, pulled_up: &mut HashSet<CId>) {
+    let Some(Transform::Select(output)) = pipeline.pop() else {
+        unreachable!("operands of append always end with a Select")
+    };
+
+    if !pipeline.iter().any(|t| matches!(t, Transform::Take(_))) {
+        pipeline.push(Transform::Select(output));
+        return;
+    }
+
+    let mut nulls = Vec::new();
+    let mut index = 0;
+    while index < pipeline.len() {
+        match &pipeline[index] {
+            Transform::Compute(compute)
+                if matches!(compute.expr.kind, ExprKind::Literal(Literal::Null))
+                    && output.contains(&compute.id)
+                    && is_only_selected(compute.id, &pipeline[index + 1..]) =>
+            {
+                pulled_up.insert(compute.id);
+                nulls.push(pipeline.remove(index));
+            }
+            _ => index += 1,
+        }
+    }
+
+    pipeline.extend(nulls);
+    pipeline.push(Transform::Select(output));
+}
+
+/// Whether transforms don't use the column otherwise than by selecting it.
+fn is_only_selected(cid: CId, transforms: &[Transform]) -> bool {
+    transforms.iter().all(|t| match t {
+        Transform::Select(_) => true,
+        // from here on, this is a column of both relations
+        Transform::Append(_) | Transform::Loop(_) => false,
+        t => !CidCollector::collect_t(t.clone()).1.contains(&cid),
+    })
 }
 
 struct Normalizer {}
