@@ -753,12 +753,35 @@ impl Resolver<'_> {
                 pipeline.return_ty.map(|x| *x)
             }
             TransformKind::Append(bottom) => {
-                let top = transform_call.input.ty.clone().unwrap();
-                let bottom = bottom.ty.clone().unwrap();
+                let top = flatten_joined(transform_call.input.ty.clone().unwrap());
+                let bottom = flatten_joined(bottom.ty.clone().unwrap());
 
                 Some(type_intersection(top, bottom).with_span(transform_call.input.span)?)
             }
         })
+    }
+}
+
+/// Replaces the single nested field that `join` adds to a relation's type with
+/// the joined relation's own columns, since `append` matches columns by position.
+fn flatten_joined(ty: Ty) -> Ty {
+    fn flatten(fields: Vec<TyTupleField>) -> Vec<TyTupleField> {
+        (fields.into_iter())
+            .flat_map(|field| match field {
+                TyTupleField::Single(
+                    _,
+                    Some(Ty {
+                        kind: TyKind::Tuple(inner),
+                        ..
+                    }),
+                ) => flatten(inner),
+                field => vec![field],
+            })
+            .collect()
+    }
+    match ty.clone().into_relation() {
+        Some(fields) => Ty::relation(flatten(fields)),
+        None => ty,
     }
 }
 
@@ -1602,6 +1625,115 @@ mod tests {
         "#,
         )
         .unwrap();
+        // A `join` adds the joined relation to the type as one nested field,
+        // so `append` counts its columns too, with the join on either side.
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a, b, c} | group {a} (take 1) | append (from u | select {a} | join (from v | select {a, d}) (==a))"
+        )
+        .unwrap(), @"
+        WITH
+        table_2 AS (
+          SELECT
+            a,
+            b,
+            c,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        ),
+        table_1 AS (
+          SELECT
+            a,
+            d
+          FROM
+            v
+        )
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          table_2
+        WHERE
+          _expr_0 <= 1
+        UNION ALL
+        SELECT
+          u.a,
+          table_1.a,
+          table_1.d
+        FROM
+          u
+          INNER JOIN table_1 ON u.a = table_1.a
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from u | select {a} | join (from v | select {a, d}) (==a) | append (from t | select {a, b, c})"
+        )
+        .unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a,
+            d
+          FROM
+            v
+        )
+        SELECT
+          u.a,
+          table_0.a,
+          table_0.d
+        FROM
+          u
+          INNER JOIN table_0 ON u.a = table_0.a
+        UNION ALL
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          t
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from u | select {a} | join (from v | select {a, d}) (==a) | append (from t | select {a, b, c} | group {a} (take 1))"
+        )
+        .unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a,
+            d
+          FROM
+            v
+        ),
+        table_2 AS (
+          SELECT
+            a,
+            b,
+            c,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        )
+        SELECT
+          u.a,
+          table_0.a,
+          table_0.d
+        FROM
+          u
+          INNER JOIN table_0 ON u.a = table_0.a
+        UNION ALL
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          table_2
+        WHERE
+          _expr_0 <= 1
+        ");
     }
 
     // `append` of relations whose columns have incompatible types must also
