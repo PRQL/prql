@@ -36,6 +36,11 @@
 
 **Fixes**:
 
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - `append` after a `group`, a `select !{...}` or a `join` no longer reports
   `cannot combine relations with different numbers of columns` when both sides
   have the same number of columns: the remaining columns of a column exclusion
