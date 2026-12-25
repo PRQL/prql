@@ -1169,3 +1169,84 @@ fn test_non_transform_applied_to_relation() {
     ───╯
     ");
 }
+
+#[test]
+fn comma_in_parentheses() {
+    // Calls written as in SQL. https://github.com/PRQL/prql/issues/4150
+    assert_snapshot!(compile(r###"
+    from cse(2024, 1, 5)
+    aggregate { count this }
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:18 ]
+       │
+     2 │     from cse(2024, 1, 5)
+       │                  ┬
+       │                  ╰── unexpected `,` inside parentheses
+       │
+       │ Help: function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`
+    ───╯
+    ");
+
+    // Each comma is matched to the brackets around it, not to the nearest one
+    assert_snapshot!(compile(r###"
+    from x
+    derive {y = f([a, b], g {c}), z = 1}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:25 ]
+       │
+     3 │     derive {y = f([a, b], g {c}), z = 1}
+       │                         ┬
+       │                         ╰── unexpected `,` inside parentheses
+       │
+       │ Help: function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`
+    ───╯
+    ");
+
+    // A tuple written with parentheses
+    assert_snapshot!(compile(r###"
+    from x
+    sort (a, -b)
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:12 ]
+       │
+     3 │     sort (a, -b)
+       │            ┬
+       │            ╰── unexpected `,` inside parentheses
+       │
+       │ Help: function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`
+    ───╯
+    ");
+
+    // The comma is right here, and the parenthesis before it isn't closed
+    assert_snapshot!(compile(r###"
+    from x
+    derive {y = (a + 1, z = 2}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:23 ]
+       │
+     3 │     derive {y = (a + 1, z = 2}
+       │                       ┬
+       │                       ╰── unexpected `,` inside parentheses
+       │
+       │ Help: a bracket might be missing or mismatched?
+    ───╯
+    ");
+
+    // Outside parentheses, the message is unchanged
+    assert_snapshot!(compile(r###"
+    from x
+    select a, (b)
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:13 ]
+       │
+     3 │     select a, (b)
+       │             ┬
+       │             ╰── unexpected ,
+    ───╯
+    ");
+}

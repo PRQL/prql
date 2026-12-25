@@ -2,7 +2,7 @@ use chumsky::error::Rich;
 
 use crate::error::WithErrorInfo;
 use crate::error::{Error, Reason};
-use crate::lexer::lr::TokenKind;
+use crate::lexer::lr::{Token, TokenKind};
 use crate::span::Span;
 
 // Helper function to convert Rich errors to our Error type
@@ -101,6 +101,65 @@ impl<'a> From<Rich<'a, TokenKind, Span>> for Error {
             |kind| matches!(kind, TokenKind::NewLine | TokenKind::Start),
         )
     }
+}
+
+/// Converts an error from the parser, given the tokens that it was parsing.
+pub(crate) fn from_rich(rich: Rich<Token, Span>, tokens: &[Token]) -> Error {
+    let span = *rich.span();
+    let comma = rich
+        .found()
+        .filter(|token| token.kind == TokenKind::Control(','))
+        .and_then(|token| tokens.iter().position(|t| t.span == token.span));
+
+    comma
+        .and_then(|index| comma_in_parentheses(tokens, index))
+        .map(|error| error.with_span(Some(span)))
+        .unwrap_or_else(|| rich.into())
+}
+
+/// Parentheses hold a single expression, so a comma directly inside them is
+/// always an error. What the parser could have accepted there is any
+/// continuation of that expression, and listing it hides the actual mistake:
+/// generally a call written as `f(a, b)`, or a tuple as `(a, b)`.
+///
+/// If the bracket that closes them isn't a `)`, the comma may be fine, and the
+/// brackets are what's wrong.
+fn comma_in_parentheses(tokens: &[Token], index: usize) -> Option<Error> {
+    let opening = first_unmatched(tokens[..index].iter().rev(), ")]}", "([{")?;
+    if opening != '(' {
+        return None;
+    }
+    let closing = first_unmatched(tokens[index..].iter(), "([{", ")]}");
+
+    let hint = if closing == Some(')') {
+        "function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`"
+    } else {
+        "a bracket might be missing or mismatched?"
+    };
+    Some(Error::new_simple("unexpected `,` inside parentheses").push_hint(hint))
+}
+
+/// Finds the first bracket in `exits` which isn't paired with an earlier one in
+/// `enters`.
+fn first_unmatched<'a>(
+    tokens: impl Iterator<Item = &'a Token>,
+    enters: &str,
+    exits: &str,
+) -> Option<char> {
+    let mut depth = 0;
+    for token in tokens {
+        match token.kind {
+            TokenKind::Control(c) if enters.contains(c) => depth += 1,
+            TokenKind::Control(c) if exits.contains(c) => {
+                if depth == 0 {
+                    return Some(c);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]

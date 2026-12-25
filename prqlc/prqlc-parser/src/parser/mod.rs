@@ -62,7 +62,10 @@ pub fn parse_lr_to_pr(source_id: u16, lr: Vec<lr::Token>) -> (Option<Vec<pr::Stm
     let parse_result = stmt::source().parse(input);
     let (pr, parse_errors) = parse_result.into_output_errors();
 
-    let errors = parse_errors.into_iter().map(|e| e.into()).collect();
+    let errors = parse_errors
+        .into_iter()
+        .map(|e| perror::from_rich(e, &semantic_tokens))
+        .collect();
     log::debug!("parse errors: {errors:?}");
 
     (pr, errors)
