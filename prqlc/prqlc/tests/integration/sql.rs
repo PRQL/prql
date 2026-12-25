@@ -2911,6 +2911,8 @@ fn test_take_oracle() {
 fn test_mssql_distinct_fetch() {
     // Issue #5628: MSSQL requires ORDER BY items to appear in SELECT list when DISTINCT is used.
     // Using (SELECT NULL) for ORDER BY with DISTINCT is invalid in MSSQL.
+    // The `take` now sits in its own CTE (#6739), so the FETCH and its
+    // `ORDER BY (SELECT NULL)` never share a SELECT with the DISTINCT.
 
     // Case 1: UnnamedExpr - simple column reference
     assert_snapshot!((compile(r#"
@@ -2940,7 +2942,7 @@ fn test_mssql_distinct_fetch() {
       table_0
     "#);
 
-    // Case 2: ExprWithAlias - uses the alias for ORDER BY
+    // Case 2: ExprWithAlias
     assert_snapshot!((compile(r#"
     prql target:sql.mssql
 
@@ -2968,7 +2970,7 @@ fn test_mssql_distinct_fetch() {
       table_0
     "#);
 
-    // Case 3: Multiple columns - uses first column for ORDER BY
+    // Case 3: Multiple columns
     assert_snapshot!((compile(r#"
     prql target:sql.mssql
 
