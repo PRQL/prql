@@ -206,6 +206,10 @@ fn translate_select_pipeline(
     let (fetch, limit) = if ctx.dialect.use_fetch() {
         (limit.map(|l| fetch_of_i64(l, ctx)), None)
     } else {
+        let limit = match limit {
+            None if offset.is_some() && ctx.dialect.offset_requires_limit() => Some(-1),
+            limit => limit,
+        };
         (None, limit.map(expr_of_i64))
     };
 
@@ -1066,6 +1070,46 @@ mod test {
         assert_snapshot!(crate::tests::compile(r#"from s"SELECT""#).unwrap_err(), @"
         Error: s-strings representing a table must start with `SELECT `
         ↳ Hint: this is a limitation by current compiler implementation
+        ");
+    }
+
+    #[test]
+    fn test_sqlite_offset_without_limit() {
+        // SQLite rejects an `OFFSET` that doesn't follow a `LIMIT`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.sqlite
+        from t | take 2..
+        "#).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          -1 OFFSET 1
+        ");
+
+        // a bounded range keeps its own `LIMIT`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.sqlite
+        from t | take 2..4
+        "#).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          3 OFFSET 1
+        ");
+
+        // other dialects keep the bare `OFFSET`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.postgres
+        from t | take 2..
+        "#).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t OFFSET 1
         ");
     }
 }

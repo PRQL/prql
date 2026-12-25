@@ -227,6 +227,13 @@ pub(super) trait DialectHandler: Any + Debug {
         false
     }
 
+    /// Whether an `OFFSET` requires an accompanying `LIMIT`; where it does, an
+    /// `OFFSET` without a bound is emitted with `LIMIT -1`, which these
+    /// dialects read as no upper bound.
+    fn offset_requires_limit(&self) -> bool {
+        false
+    }
+
     fn ident_quote(&self) -> char {
         '"'
     }
@@ -524,6 +531,13 @@ impl DialectHandler for SQLiteDialect {
 
     fn stars_in_group(&self) -> bool {
         false
+    }
+
+    /// SQLite's grammar allows `OFFSET` only after a `LIMIT`, and reads a
+    /// negative `LIMIT` as no upper bound:
+    /// <https://www.sqlite.org/lang_select.html#the_limit_clause>
+    fn offset_requires_limit(&self) -> bool {
+        true
     }
 }
 
