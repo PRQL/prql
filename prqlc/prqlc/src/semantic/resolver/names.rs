@@ -179,8 +179,7 @@ impl Resolver<'_> {
     /// Resolves a reference to a whole pipeline input as the column of the same
     /// name, for places that take a scalar: in `from status | sort {status}`,
     /// `status` can only be a column. Any other expression is returned as it is,
-    /// as is the reference when no input has such a column, and the input itself
-    /// is known not to.
+    /// as is the reference when all inputs are known not to have such a column.
     pub(super) fn column_of_input_ref(&mut self, expr: Expr) -> Result<Expr> {
         // `this.status._self`; a bare `this` has no name to look for
         let input = expr.id.and_then(|id| self.input_refs.get(&id));
@@ -201,13 +200,7 @@ impl Resolver<'_> {
             .collect();
 
         let resolved = match known.len() {
-            0 if frame
-                .get(&Ident::from_path(vec![name.as_str(), NS_INFER]))
-                .is_some() =>
-            {
-                self.resolve_ident_fallback(&column, NS_INFER)
-            }
-            0 => Err(None),
+            0 => self.resolve_ident_fallback(&column, NS_INFER),
             1 => Ok(known.into_iter().next().unwrap()),
             _ => Err(Some(ambiguous_error(known, None))),
         };
@@ -628,19 +621,27 @@ mod tests {
         ───╯
         ");
 
-        // `status` has no such column, so it isn't one that `orders` might have
+        // `status` has no such column, so `orders` is the only input that might
         assert_snapshot!(crate::tests::compile(
             "from orders | join status = (from s | select {id, label}) (==id) | sort {status}"
-        ).unwrap_err(), @"
-        Error:
-           ╭─[ :1:74 ]
-           │
-         1 │ from orders | join status = (from s | select {id, label}) (==id) | sort {status}
-           │                                                                          ───┬──
-           │                                                                             ╰──── table instance cannot be referenced directly
-           │
-           │ Help: column name might be missing?
-        ───╯
+        ).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            label
+          FROM
+            s
+        )
+        SELECT
+          orders.*,
+          table_0.id,
+          table_0.label
+        FROM
+          orders
+          INNER JOIN table_0 ON orders.id = table_0.id
+        ORDER BY
+          orders.status
         ");
 
         // no input has such a column
