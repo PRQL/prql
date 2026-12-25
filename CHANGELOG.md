@@ -426,6 +426,8 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
+- On `sql.bigquery`, `append` works when a column is `null` in a relation that
+  has a `sort` or `take`. (@max-sixty, #6735)
 
 **Documentation**:
 
