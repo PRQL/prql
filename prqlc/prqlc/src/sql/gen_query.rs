@@ -78,7 +78,8 @@ fn translate_select_pipeline(
     let table_count = count_tables(&pipeline);
     log::debug!("atomic query contains {table_count} tables");
     ctx.push_query();
-    ctx.query.omit_ident_prefix = table_count == 1;
+    ctx.query.omit_ident_prefix = table_count == 1
+        && !(ctx.dialect.aliases_shadow_columns() && has_shadowed_column(&pipeline, ctx));
     ctx.query.pre_projection = true;
 
     let mut from: Vec<_> = pipeline
@@ -300,6 +301,35 @@ fn translate_select_pipeline(
             having,
             ..default_select()
         })))
+    })
+}
+
+/// True iff the SELECT gives an expression the name of a column of the FROM relation and
+/// there is anything besides that expression which could refer to the column.
+fn has_shadowed_column(pipeline: &[Transform], ctx: &Context) -> bool {
+    let anchor = &ctx.anchor;
+    let from = pipeline.iter().find_map(|t| t.as_from());
+    let selected = pipeline.iter().find_map(|t| t.as_select());
+    let (Some(from), Some(selected)) = (from, selected) else {
+        return false;
+    };
+    // (ORDER BY is qualified separately)
+    let is_select_only = (pipeline.iter()).all(|t| t.is_from() || t.is_select() || t.is_sort());
+    if selected.len() == 1 && is_select_only {
+        return false;
+    }
+    let columns = &anchor.relation_instances[&from.riid].original_cids;
+    let mut names = (columns.iter()).filter_map(|c| {
+        anchor.column_decls[c]
+            .as_relation_column()?
+            .2
+            .as_single()?
+            .as_ref()
+    });
+    names.any(|name| {
+        (selected.iter()).any(|c| {
+            anchor.column_decls[c].is_compute() && anchor.column_names.get(c) == Some(name)
+        })
     })
 }
 

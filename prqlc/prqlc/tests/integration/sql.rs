@@ -5448,6 +5448,27 @@ fn test_table_variable_in_scalar_context() {
 }
 
 #[test]
+fn test_name_shadowing_clickhouse() {
+    assert_snapshot!(compile(r#"
+    prql target:sql.clickhouse
+
+    from a
+    select {id, x}
+    filter x > 4
+    derive x = 0 - x
+    "#).unwrap(), @"
+    SELECT
+      a.id,
+      a.x AS _expr_0,
+      0 - a.x AS x
+    FROM
+      a
+    WHERE
+      a.x > 4
+    ");
+}
+
+#[test]
 fn test_name_shadowing() {
     assert_snapshot!(compile(
         r###"

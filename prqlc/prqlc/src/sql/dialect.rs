@@ -248,6 +248,12 @@ pub(super) trait DialectHandler: Any + Debug {
         None
     }
 
+    /// Whether an unqualified name refers to an alias from the SELECT rather than to a
+    /// column, even in the SELECT itself and in WHERE.
+    fn aliases_shadow_columns(&self) -> bool {
+        false
+    }
+
     /// Whether a `*` next to other select items must be qualified, `t.*, x`
     /// rather than `*, x`.
     fn qualify_wildcard_beside_columns(&self) -> bool {
@@ -637,6 +643,11 @@ impl DialectHandler for ClickHouseDialect {
     }
 
     fn supports_distinct_on(&self) -> bool {
+        true
+    }
+
+    fn aliases_shadow_columns(&self) -> bool {
+        // https://clickhouse.com/docs/en/operations/settings/settings#prefer_column_name_to_alias
         true
     }
 
