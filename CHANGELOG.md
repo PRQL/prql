@@ -430,6 +430,8 @@
   `derive {total = total * 0}`, is the one a later step reads. It previously
   read the original column in DuckDB and SQLite, and was ambiguous in Postgres.
   (@max-sixty, #6727)
+- `append` works after a `sort` by a column that isn't selected. (@max-sixty,
+  #6737)
 
 **Documentation**:
 
