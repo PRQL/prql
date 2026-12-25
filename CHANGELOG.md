@@ -426,6 +426,10 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
+- A derived column that takes the name of one of the table's own, as in `derive
+  {total = total * 0}`, is the one a later step reads. It previously read the
+  original column in DuckDB and SQLite, and was ambiguous in Postgres.
+  (@max-sixty, #6727)
 
 **Documentation**:
 
