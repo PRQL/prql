@@ -1788,7 +1788,7 @@ fn test_sorts_03() {
         a
         LEFT OUTER JOIN b ON a.col = b.col
       ORDER BY
-        a._expr_0
+        a.col
       LIMIT
         5
     )

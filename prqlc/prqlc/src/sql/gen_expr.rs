@@ -959,6 +959,12 @@ pub(super) fn translate_cid(cid: rq::CId, ctx: &mut Context) -> Result<ExprOrSou
                 translate_star(ctx, None)?
             }
 
+            // This is qualified with the table, so it takes the column's name
+            // there, even if the projection gives it another.
+            ColumnDecl::RelationColumn(_, _, rq::RelationColumn::Single(Some(name))) => {
+                name.clone()
+            }
+
             _ => {
                 let name = ctx.anchor.column_names.get(&cid).cloned();
                 name.expect("name of this column has not been to be set before generating SQL")

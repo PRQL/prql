@@ -241,6 +241,7 @@ pub(super) fn anchor_split(
     let mut cid_redirects = HashMap::<CId, CId>::new();
     let mut new_columns = Vec::new();
     let mut used_new_names = HashSet::new();
+    let hidden_names = ctx.names_hidden_in_stars(cols_at_split);
     for old_cid in cols_at_split {
         let new_cid = ctx.cid.gen();
 
@@ -248,7 +249,9 @@ pub(super) fn anchor_split(
 
         let mut new_name = old_name;
         if let Some(new) = &mut new_name {
-            if used_new_names.contains(new) {
+            let is_hidden =
+                hidden_names.contains(new) && ctx.name_in_star(old_cid, cols_at_split).is_none();
+            if used_new_names.contains(new) || is_hidden {
                 *new = ctx.col_name.gen();
                 ctx.column_names.insert(*old_cid, new.clone());
             }
@@ -267,6 +270,9 @@ pub(super) fn anchor_split(
         new_columns.push((col, new_cid));
         cid_redirects.insert(*old_cid, new_cid);
     }
+
+    let names_in_star = used_new_names.into_iter().chain(hidden_names).collect();
+    ctx.names_in_star.insert(new_tid, names_in_star);
 
     // define a new table
     let columns = cols_at_split

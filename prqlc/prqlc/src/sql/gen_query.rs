@@ -197,7 +197,15 @@ fn translate_select_pipeline(
         .map(|sorts| {
             sorts
                 .iter()
-                .map(|s| translate_column_sort(s, ctx))
+                .map(|s| -> Result<_> {
+                    let sort = translate_column_sort(s, ctx)?;
+                    let is_column = ctx.anchor.column_decls[&s.column].is_relation_column();
+                    Ok(if is_column {
+                        qualify_shadowed_sort(sort, &projection, &from)
+                    } else {
+                        sort
+                    })
+                })
                 .try_collect()
         })
         .transpose()?
@@ -276,6 +284,34 @@ fn translate_select_pipeline(
             ..default_select()
         })))
     })
+}
+
+/// `ORDER BY total` sorts by the `total` of the projection rather than the
+/// relation's. When the projection gives that name to something else, qualify the
+/// column with the relation it's from.
+fn qualify_shadowed_sort(
+    mut sort: sql_ast::OrderByExpr,
+    projection: &[SelectItem],
+    from: &[TableWithJoins],
+) -> sql_ast::OrderByExpr {
+    if let sql_ast::Expr::CompoundIdentifier(idents) = &mut sort.expr {
+        let is_shadowed = idents.len() == 1
+            && projection.iter().any(|item| {
+                matches!(item, SelectItem::ExprWithAlias { alias, .. } if alias.value == idents[0].value)
+            });
+        let relation = match from.first().map(|f| &f.relation) {
+            Some(TableFactor::Table { name, alias, .. }) => match alias {
+                Some(alias) => Some(alias.name.clone()),
+                None => name.0.last().and_then(|n| n.as_ident()).cloned(),
+            },
+            Some(TableFactor::Derived { alias, .. }) => alias.as_ref().map(|a| a.name.clone()),
+            _ => None,
+        };
+        if let Some(relation) = relation.filter(|_| is_shadowed) {
+            idents.insert(0, relation);
+        }
+    }
+    sort
 }
 
 fn translate_set_ops_pipeline(
