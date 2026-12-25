@@ -285,7 +285,7 @@ impl pl::PlFold for Resolver<'_> {
         };
         let r = self.finish_expr_resolve(r, id, alias, span)?;
         if let (Some(variable), Some(id)) = (variable, r.id) {
-            self.root_mod.variable_refs.insert((id, variable));
+            self.root_mod.variable_refs.push((id, variable, span));
         }
         Ok(r)
     }

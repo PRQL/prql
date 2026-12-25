@@ -484,6 +484,44 @@ mod tests {
           foo
         ");
 
+        // variables that are defined as one another have the same value, and the
+        // one that `foo` refers to is named, even if another table refers to `a`
+        assert_snapshot!(crate::tests::compile("
+        let a = 'x'
+        let b = a
+        let name = b
+        let foo = (from sometable | select {id, name})
+        from foo
+        ").unwrap_err(), @"
+        Error:
+           ╭─[ :6:9 ]
+           │
+         6 │         from foo
+           │         ────┬───
+           │             ╰───── This table contains a column without a name, which cannot be referenced
+           │
+           │ Help: in `foo`, `name` refers to a variable; `this.name` would refer to a column, and `name = name` would name the variable's value
+        ───╯
+        ");
+        assert_snapshot!(crate::tests::compile("
+        let a = 'x'
+        let b = a
+        let name = b
+        let foo = (from sometable | select {id, name})
+        let bar = (from sometable | select {id, a})
+        from foo
+        ").unwrap_err(), @"
+        Error:
+           ╭─[ :7:9 ]
+           │
+         7 │         from foo
+           │         ────┬───
+           │             ╰───── This table contains a column without a name, which cannot be referenced
+           │
+           │ Help: in `foo`, `name` refers to a variable; `this.name` would refer to a column, and `name = name` would name the variable's value
+        ───╯
+        ");
+
         // the other table isn't the one that is missing a column
         assert_snapshot!(crate::tests::compile("
         let name = 'asdf'

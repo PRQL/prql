@@ -458,7 +458,8 @@ impl RootModule {
         column: Option<&str>,
     ) -> Option<String> {
         let table_decl = self.module.get(table)?.kind.as_table_decl()?;
-        let lineage = table_decl.expr.as_relation_var()?.lineage.as_ref()?;
+        let table_expr = table_decl.expr.as_relation_var()?;
+        let lineage = table_expr.lineage.as_ref()?;
         let unnamed: HashSet<usize> = (lineage.columns.iter())
             .filter_map(|col| match col {
                 LineageColumn::Single {
@@ -470,13 +471,21 @@ impl RootModule {
             })
             .collect();
 
-        let variable = (self.variable_refs.iter())
-            .filter(|(id, _)| unnamed.contains(id))
-            .map(|(_, ident)| ident)
-            .filter(|ident| column.is_none_or(|column| column == ident.name))
+        let is_in_table = |span: &Option<Span>| {
+            table_expr.span.zip(*span).is_some_and(|(table, span)| {
+                table.source_id == span.source_id
+                    && table.start <= span.start
+                    && span.end <= table.end
+            })
+        };
+
+        let (_, variable, _) = (self.variable_refs.iter())
+            .filter(|(id, _, _)| unnamed.contains(id))
+            .filter(|(_, ident, _)| column.is_none_or(|column| column == ident.name))
             // leaves out function parameters, which are out of scope by now
-            .filter(|ident| self.module.get(ident).is_some())
-            .min()?;
+            .filter(|(_, ident, _)| self.module.get(ident).is_some())
+            // the last reference, preferably one that is written in the table
+            .max_by_key(|(_, _, span)| is_in_table(span))?;
         Some(format!(
             "in `{}`, `{variable}` refers to a variable; `this.{name}` would refer to a column, and `{name} = {variable}` would name the variable's value",
             table.name,

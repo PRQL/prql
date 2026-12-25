@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Debug;
 
 use enum_as_inner::EnumAsInner;
@@ -18,10 +18,11 @@ pub struct RootModule {
 
     pub span_map: HashMap<usize, Span>,
 
-    /// Variables that were referenced, with the ids of the resulting expressions.
-    /// Used only to explain errors.
+    /// References to variables, in the order they were resolved: the id of the
+    /// resulting expression, the variable, and where the reference is. With
+    /// `let name = a`, `a` and `name` have the same id. Used only to explain errors.
     #[serde(skip)]
-    pub variable_refs: HashSet<(usize, pl::Ident)>,
+    pub variable_refs: Vec<(usize, pl::Ident, Option<Span>)>,
 }
 
 #[derive(Default, PartialEq, Serialize, Deserialize, Clone)]
