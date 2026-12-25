@@ -174,21 +174,27 @@ impl PlFold for Flattener {
                     kind => {
                         let input = self.fold_expr(*t.input)?;
 
-                        // For join/append, folding the `with` sub-pipeline (which happens
-                        // inside `fold_transform_kind`) may set `self.sort` to the sub-pipeline's
-                        // sort. That sort references columns of the joined relation, which are not
-                        // in scope for downstream transforms in the outer pipeline. Per the PRQL
-                        // spec a join retains the left (input) side's order, so snapshot the
-                        // input's sort and restore it after folding the kind.
-                        let input_sort =
-                            matches!(kind, TransformKind::Join { .. } | TransformKind::Append(_))
-                                .then(|| self.sort.clone());
+                        // The relation of a join or append is a pipeline of its own, so
+                        // the partition, frame and sort of the outer pipeline don't
+                        // apply to it, nor its own to the outer pipeline. Per the PRQL
+                        // spec, a join retains the order of the left (input) side.
+                        let kind = if matches!(
+                            kind,
+                            TransformKind::Join { .. } | TransformKind::Append(_)
+                        ) {
+                            let partition = self.partition.take();
+                            let window = std::mem::take(&mut self.window);
+                            let sort = std::mem::take(&mut self.sort);
 
-                        let kind = fold_transform_kind(self, kind)?;
+                            let kind = fold_transform_kind(self, kind)?;
 
-                        if let Some(input_sort) = input_sort {
-                            self.sort = input_sort;
-                        }
+                            self.partition = partition;
+                            self.window = window;
+                            self.sort = sort;
+                            kind
+                        } else {
+                            fold_transform_kind(self, kind)?
+                        };
 
                         (input, kind)
                     }
@@ -504,6 +510,146 @@ mod tests {
           t
         LIMIT
           1
+        ");
+    }
+
+    #[test]
+    fn test_joined_relation_is_independent() {
+        // The outer sort doesn't order the joined relation.
+        let query = r#"
+        from t
+        sort c
+        join (from u | take 1) (==a)
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            u
+          LIMIT
+            1
+        )
+        SELECT
+          t.*,
+          table_0.*
+        FROM
+          t
+          INNER JOIN table_0 ON t.a = table_0.a
+        ORDER BY
+          t.c
+        ");
+
+        // Nor does the outer window frame apply to it.
+        let query = r#"
+        from t
+        window rolling:2 (
+          join (from u | derive {r = sum e}) (==a)
+          derive {s = sum t.d}
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            SUM(e) OVER () AS r
+          FROM
+            u
+        )
+        SELECT
+          t.*,
+          table_0.*,
+          SUM(t.d) OVER (ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS s
+        FROM
+          t
+          INNER JOIN table_0 ON t.a = table_0.a
+        ");
+
+        // Nor does the outer partition, with or without a group of its own.
+        let query = r#"
+        from t
+        group a (
+          take 5
+          join (from u | aggregate {m = max e}) true
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_2 AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        ),
+        table_1 AS (
+          SELECT
+            *
+          FROM
+            table_2
+          WHERE
+            _expr_0 <= 5
+        ),
+        table_0 AS (
+          SELECT
+            MAX(e) AS m
+          FROM
+            u
+        )
+        SELECT
+          table_1.*,
+          table_0.m
+        FROM
+          table_1
+          INNER JOIN table_0 ON true
+        ");
+
+        let query = r#"
+        from t
+        group a (
+          take 5
+          join (from u | group b (aggregate {m = max e})) (==b)
+        )
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_2 AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        ),
+        table_1 AS (
+          SELECT
+            *
+          FROM
+            table_2
+          WHERE
+            _expr_0 <= 5
+        ),
+        table_0 AS (
+          SELECT
+            b,
+            MAX(e) AS m
+          FROM
+            u
+          GROUP BY
+            b
+        )
+        SELECT
+          table_1.*,
+          table_0.b,
+          table_0.m
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.b = table_0.b
         ");
     }
 }
