@@ -426,6 +426,9 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
+- Error labels inside an f-string or s-string point at the right column when an
+  escape sequence or triple quotes come before the `{expr}`. They previously
+  landed too far left. (@max-sixty, #6719)
 
 **Documentation**:
 
