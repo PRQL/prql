@@ -1157,11 +1157,16 @@ impl Lineage {
         let alias = expr.alias.as_ref().map(Ident::from_name);
         let name = alias.or_else(|| expr.kind.as_ident()?.clone().pop_front().1);
 
-        // remove names from columns with the same name
-        if name.is_some() {
+        // remove names from columns with the same name; columns qualified by
+        // different inputs (`t.id`, `b.id`) don't collide
+        if let Some(name) = &name {
             for c in &mut self.columns {
                 if let LineageColumn::Single { name: n, .. } = c {
-                    if n.as_ref().map(|i| &i.name) == name.as_ref().map(|i| &i.name) {
+                    let collides = n.as_ref().is_some_and(|n| {
+                        n.name == name.name
+                            && (n.path == name.path || n.path.is_empty() || name.path.is_empty())
+                    });
+                    if collides {
                         *n = None;
                     }
                 }
@@ -1694,5 +1699,70 @@ mod tests {
             - Single: num_of_articles
             - Wildcard
         ");
+    }
+
+    // A selected column keeps its name when a column of another input with the
+    // same name follows it.
+    #[test]
+    fn test_select_same_named_columns_of_two_inputs() {
+        let query = r#"
+        from t
+        select {id, x}
+        join b = (from u | select {id, z}) (==id)
+        select {t.id, b.id, b.z}
+        "#;
+
+        let compile = crate::tests::compile;
+        assert_snapshot!(compile(&format!("{query} select !{{b.z}}")).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            z
+          FROM
+            u
+        )
+        SELECT
+          t.id,
+          table_0.id
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.id
+        ");
+        assert_snapshot!(compile(&format!("{query} select {{t.id, b.id}}")).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            z
+          FROM
+            u
+        )
+        SELECT
+          t.id,
+          table_0.id
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.id
+        ");
+
+        // an unqualified reference to the shared name is ambiguous, as it is
+        // directly after the join
+        assert_snapshot!(
+            compile(&format!("{query} filter id == 1")).unwrap_err(),
+            @"
+        Error:
+           ╭─[ :6:17 ]
+           │
+         6 │          filter id == 1
+           │                 ─┬
+           │                  ╰── Ambiguous name
+           │
+           │ Help: could be any of: b.id, t.id
+           │
+           │ Note: available columns: t.id, b.id, b.z
+        ───╯
+        "
+        );
     }
 }
