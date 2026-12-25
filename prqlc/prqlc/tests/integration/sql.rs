@@ -5482,6 +5482,111 @@ fn test_name_shadowing() {
     );
 }
 
+/// The latest column of a name keeps it, and the earlier one gets a generated name (#4719)
+#[test]
+fn test_name_shadowing_sort_and_filter() {
+    // both columns are selected
+    assert_snapshot!(compile(r#"
+    from x
+    select {a, b}
+    sort a
+    derive a = b + 1
+    "#).unwrap(), @"
+    SELECT
+      a AS _expr_0,
+      b,
+      b + 1 AS a
+    FROM
+      x
+    ORDER BY
+      x.a
+    ");
+
+    // the new column is the one named `a`
+    assert_snapshot!(compile(r#"
+    from x
+    select {a, b}
+    derive a = a + 1
+    filter a > 1
+    "#).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        a AS _expr_0,
+        b,
+        a + 1 AS a
+      FROM
+        x
+    )
+    SELECT
+      _expr_0,
+      b,
+      a
+    FROM
+      table_0
+    WHERE
+      a > 1
+    ");
+
+    // neither column of a join shadows the other
+    assert_snapshot!(compile(r#"
+    from x
+    join y (==id)
+    select {x.id, y.id, x.a}
+    take 3
+    filter a > 1
+    "#).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        x.id,
+        y.id AS _expr_0,
+        x.a
+      FROM
+        x
+        INNER JOIN y ON x.id = y.id
+      LIMIT
+        3
+    )
+    SELECT
+      id,
+      _expr_0,
+      a
+    FROM
+      table_0
+    WHERE
+      a > 1
+    ");
+
+    // shadowed after the pipeline is split
+    assert_snapshot!(compile(r#"
+    from x
+    select {a, b}
+    derive c = b + 1
+    filter c > 1
+    derive a = c + 1
+    "#).unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        a,
+        b,
+        b + 1 AS c
+      FROM
+        x
+    )
+    SELECT
+      a AS _expr_0,
+      b,
+      c,
+      c + 1 AS a
+    FROM
+      table_0
+    WHERE
+      c > 1
+    ");
+}
+
 #[test]
 fn test_group_all() {
     assert_snapshot!(compile(

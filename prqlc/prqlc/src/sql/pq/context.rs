@@ -203,6 +203,28 @@ impl AnchorContext {
         Some(entry.or_insert_with(|| self.col_name.gen()))
     }
 
+    /// Settles which columns of a SELECT go by a name that several of them have. A
+    /// computed column takes the name of a relation's column, which then gets a
+    /// generated one, except where it's selected with a `*` and can't be renamed.
+    pub(super) fn yield_shadowed_names(&mut self, selected: &[CId]) {
+        let computed: HashSet<String> = (selected.iter())
+            .filter(|cid| (self.column_decls.get(cid)).is_some_and(|d| d.is_compute()))
+            .filter_map(|cid| self.column_names.get(cid).cloned())
+            .collect();
+        for cid in selected {
+            let Some(ColumnDecl::RelationColumn(_, _, RelationColumn::Single(name))) =
+                self.column_decls.get(cid)
+            else {
+                continue;
+            };
+            let name = self.column_names.get(cid).or(name.as_ref());
+            let is_taken = name.is_some_and(|name| computed.contains(name));
+            if is_taken && self.name_in_star(cid, selected).is_none() {
+                self.column_names.insert(*cid, self.col_name.gen());
+            }
+        }
+    }
+
     pub(super) fn load_names(
         &mut self,
         pipeline: &[SqlTransform],

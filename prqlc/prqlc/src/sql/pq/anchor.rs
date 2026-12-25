@@ -263,6 +263,7 @@ pub(super) fn anchor_split(
     let mut new_columns = Vec::new();
     let mut used_new_names = HashSet::new();
     let hidden_names = ctx.names_hidden_in_stars(cols_at_split);
+    ctx.yield_shadowed_names(cols_at_split);
     for old_cid in cols_at_split {
         let new_cid = ctx.cid.gen();
 
