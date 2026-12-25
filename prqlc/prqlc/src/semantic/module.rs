@@ -260,8 +260,11 @@ impl Module {
 
                         log::trace!("find_input_by_name {input_name} {:#?}", lineage.inputs);
                         let input = lineage.find_input_by_name(input_name).unwrap();
-                        let order = lineage.inputs.iter().position(|i| i.id == input.id);
-                        let order = order.unwrap();
+                        // Order the input among the frame's columns, at the
+                        // position of its first column. Its position among
+                        // the inputs would share numbers with the columns,
+                        // leaving their relative order to hash iteration.
+                        let order = col_index + 1;
 
                         let mut sub_ns = Module::default();
 
@@ -725,6 +728,81 @@ mod tests {
           *
         FROM
           bar
+        ");
+    }
+
+    // A joined input's namespace sorts among the frame's columns by the
+    // position of its first column, so columns of the left side that aren't
+    // in an input namespace keep their place before it (#6743).
+    #[test]
+    fn test_exclusion_after_join_keeps_column_order() {
+        use insta::assert_snapshot;
+
+        let query = r#"
+        from t
+        select {id = 1, x = 2}
+        join b = (from u | select {id, y}) (==id)
+        select !{x}
+        "#;
+        let first = crate::tests::compile(query).unwrap();
+        // the order used to depend on hash iteration, varying between runs
+        for _ in 0..20 {
+            assert_eq!(crate::tests::compile(query).unwrap(), first);
+        }
+        assert_snapshot!(first, @"
+        WITH
+        table_1 AS (
+          SELECT
+            1 AS id
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            y
+          FROM
+            u
+        )
+        SELECT
+          table_1.id,
+          table_0.id,
+          table_0.y
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.id = table_0.id
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        derive {k = 1}
+        select {id, k, x}
+        join b = (from u | select {id, y}) (==id)
+        select !{x}
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            1 AS k
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            y
+          FROM
+            u
+        )
+        SELECT
+          table_1.id,
+          table_1.k,
+          table_0.id,
+          table_0.y
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.id = table_0.id
         ");
     }
 }
