@@ -911,66 +911,44 @@ fn translate_datetime_literal_with_sqlite_function(
 }
 
 pub(super) fn translate_cid(cid: rq::CId, ctx: &mut Context) -> Result<ExprOrSource> {
-    if ctx.query.pre_projection {
-        log::debug!("translating {cid:?} pre projection");
-        let decl = ctx.anchor.column_decls.get(&cid).expect("bad RQ ids");
+    let decl = ctx.anchor.column_decls.get(&cid).expect("bad RQ ids");
 
-        Ok(match decl {
-            ColumnDecl::Compute(compute) => {
-                let window = compute.window.clone();
-                let span = compute.expr.span;
+    Ok(match decl {
+        ColumnDecl::Compute(compute) if ctx.query.pre_projection => {
+            let window = compute.window.clone();
+            let span = compute.expr.span;
 
-                let prev_wf = ctx.query.window_function;
-                ctx.query.window_function = window.is_some();
-                let expr = translate_expr(compute.expr.clone(), ctx)?;
-                ctx.query.window_function = prev_wf;
+            let prev_wf = ctx.query.window_function;
+            ctx.query.window_function = window.is_some();
+            let expr = translate_expr(compute.expr.clone(), ctx)?;
+            ctx.query.window_function = prev_wf;
 
-                if let Some(window) = window {
-                    translate_windowed(expr, window, ctx, span)?
-                } else {
-                    expr
-                }
+            if let Some(window) = window {
+                translate_windowed(expr, window, ctx, span)?
+            } else {
+                expr
             }
-            ColumnDecl::RelationColumn(riid, _, col) => {
-                let column = match col.clone() {
-                    rq::RelationColumn::Wildcard => translate_star(ctx, None)?,
-                    rq::RelationColumn::Single(name) => name.unwrap(),
-                };
-                let t = &ctx.anchor.relation_instances[riid];
+        }
+        ColumnDecl::Compute(_) => {
+            // the projection has named it
+            let name = ctx.anchor.column_names.get(&cid).cloned();
+            let name =
+                name.expect("name of this column has not been to be set before generating SQL");
+            sql_ast::Expr::CompoundIdentifier(translate_ident(None, Some(name), ctx)).into()
+        }
+        // goes by its name in the relation, even if the projection gives it another
+        ColumnDecl::RelationColumn(riid, _, col) => {
+            let column = match col.clone() {
+                rq::RelationColumn::Wildcard => translate_star(ctx, None)?,
+                rq::RelationColumn::Single(name) => name.unwrap(),
+            };
+            let t = &ctx.anchor.relation_instances[riid];
 
-                let table_ident = t.table_ref.name.clone().map(Ident::from_name);
-                let ident = translate_ident(table_ident, Some(column), ctx);
-                sql_ast::Expr::CompoundIdentifier(ident).into()
-            }
-        })
-    } else {
-        // translate into ident
-        let (table_name, column) = match &ctx.anchor.column_decls[&cid] {
-            ColumnDecl::RelationColumn(riid, _, col) => {
-                // The column still goes by its name in the relation, even if the
-                // projection gives it another one.
-                let column = match col.clone() {
-                    rq::RelationColumn::Wildcard => translate_star(ctx, None)?,
-                    rq::RelationColumn::Single(name) => name.unwrap(),
-                };
-                let t = &ctx.anchor.relation_instances[riid];
-                (Some(t.table_ref.name.clone().unwrap()), column)
-            }
-            ColumnDecl::Compute(_) => {
-                let name = ctx.anchor.column_names.get(&cid).cloned();
-                let name =
-                    name.expect("name of this column has not been to be set before generating SQL");
-                (None, name)
-            }
-        };
-
-        let ident = translate_ident(table_name.map(Ident::from_name), Some(column), ctx);
-
-        log::debug!("translating {cid:?} post projection: {ident:?}");
-
-        let ident = sql_ast::Expr::CompoundIdentifier(ident);
-        Ok(ident.into())
-    }
+            let table_ident = t.table_ref.name.clone().map(Ident::from_name);
+            let ident = translate_ident(table_ident, Some(column), ctx);
+            sql_ast::Expr::CompoundIdentifier(ident).into()
+        }
+    })
 }
 
 pub(super) fn translate_star(ctx: &Context, span: Option<Span>) -> Result<String> {
@@ -1260,12 +1238,6 @@ fn try_into_window_frame(frame: WindowFrame<rq::Expr>) -> Result<sql_ast::Window
             WindowFrameBound::Following(None)
         }),
     })
-}
-
-/// Whether an expression of `ORDER BY` is a constant. This has no effect on the
-/// order, but a number would be read as the position of a column.
-pub(super) fn is_constant_sort(sort: &OrderByExpr) -> bool {
-    matches!(sort.expr, sql_ast::Expr::Value(_)) || sort.expr.to_string().parse::<f64>().is_ok()
 }
 
 pub(super) fn translate_column_sort(

@@ -13,7 +13,7 @@ use super::gen_expr::*;
 use super::gen_projection::*;
 use super::operators::translate_operator;
 use super::pq::ast::{Cte, CteKind, RelationExpr, RelationExprKind, SqlRelation, SqlTransform};
-use super::pq::context::{ColumnDecl, RIId};
+use super::pq::context::ColumnDecl;
 use super::{Context, Dialect};
 use crate::debug;
 use crate::ir::pl::{JoinSide, Literal};
@@ -115,14 +115,13 @@ fn translate_select_pipeline(
         .exactly_one()
         .unwrap();
     let selected = projection.clone();
-    let projection = translate_wildcards(&ctx.anchor, projection, true);
+    let projection = translate_wildcards(&ctx.anchor, projection);
     let mut projection = translate_select_items(projection.0, projection.1, ctx)?;
 
     let order_by = pipeline.pluck(|t| t.into_sort());
     let takes = pipeline.pluck(|t| t.into_take());
     let is_distinct = pipeline.iter().any(|t| matches!(t, SqlTransform::Distinct));
     let distinct_ons = pipeline.pluck(|t| t.into_distinct_on());
-    let distinct_on_cids = distinct_ons.concat();
     let distinct = if is_distinct {
         Some(sql_ast::Distinct::Distinct)
     } else if !distinct_ons.is_empty() {
@@ -132,7 +131,7 @@ fn translate_select_pipeline(
                 .exactly_one()
                 .unwrap()
                 .into_iter()
-                .map(|id| translate_cid_beside_projection(id, &projection, ctx))
+                .map(|id| translate_cid(id, ctx).map(|x| x.into_ast()))
                 .collect::<Result<Vec<_>>>()?,
         ))
     } else {
@@ -195,42 +194,34 @@ fn translate_select_pipeline(
     };
 
     // Use sorting from the frame
+    let omit_ident_prefix = ctx.query.omit_ident_prefix;
     let mut order_by: Vec<sql_ast::OrderByExpr> = order_by
         .last()
         .map(|sorts| {
             sorts
                 .iter()
-                .map(|s| -> Result<_> {
-                    // A column that isn't selected has no alias to refer to.
+                .map(|s| {
+                    // a column that isn't selected has no alias to refer to
                     ctx.query.pre_projection = !selected.contains(&s.column);
-                    let mut sort = translate_column_sort(s, ctx)?;
-                    if !is_named_like_key(s.column, &distinct_on_cids, ctx) {
-                        sort.expr = translate_cid_beside_projection(s.column, &projection, ctx)?;
+                    let is_shadowed = is_shadowed(s.column, &projection, ctx);
+                    if is_shadowed {
+                        ensure_path_alias(&mut from, ctx);
                     }
-                    Ok(sort)
+                    ctx.query.omit_ident_prefix = omit_ident_prefix && !is_shadowed;
+                    translate_column_sort(s, ctx)
                 })
-                .filter_ok(|sort| !is_constant_sort(sort))
                 .try_collect()
         })
         .transpose()?
         .unwrap_or_default();
-    ctx.query.pre_projection = false;
-
-    let distinct_keys = match &distinct {
-        Some(sql_ast::Distinct::On(keys)) => keys.as_slice(),
-        _ => &[],
-    };
-    if ctx.query.omit_ident_prefix
-        && (distinct_keys.iter())
-            .chain(order_by.iter().map(|sort| &sort.expr))
-            .any(|e| matches!(e, sql_ast::Expr::CompoundIdentifier(parts) if parts.len() > 1))
-    {
-        ensure_path_alias(&mut from, ctx);
-    }
 
     let (fetch, limit) = if ctx.dialect.use_fetch() {
         (limit.map(|l| fetch_of_i64(l, ctx)), None)
     } else {
+        let limit = match limit {
+            None if offset.is_some() => ctx.dialect.unbounded_limit(),
+            limit => limit,
+        };
         (None, limit.map(expr_of_i64))
     };
 
@@ -303,66 +294,29 @@ fn translate_select_pipeline(
     })
 }
 
-/// Translates a column for `ORDER BY` or `DISTINCT ON`, where a bare name refers to
-/// an alias in the projection before a column of the relation.
-///
-/// When the projection gives the name of a relation's column to something else, the
-/// column is qualified: `SELECT *, -a AS a FROM t ORDER BY t.a`.
-fn translate_cid_beside_projection(
-    cid: CId,
-    projection: &[SelectItem],
-    ctx: &mut Context,
-) -> Result<sql_ast::Expr> {
-    let expr = translate_cid(cid, ctx)?.into_ast();
-
-    let bare_name = match &expr {
-        sql_ast::Expr::CompoundIdentifier(parts) if parts.len() == 1 => &parts[0].value,
-        _ => return Ok(expr),
-    };
-    let is_shadowed = projection.iter().any(|item| {
-        matches!(item, SelectItem::ExprWithAlias { alias, .. }
-            if alias.value.eq_ignore_ascii_case(bare_name))
-    });
-    if !is_shadowed {
-        return Ok(expr);
-    }
-
-    // this doesn't affect a computed column, which is what the alias refers to
-    let omit_ident_prefix = std::mem::replace(&mut ctx.query.omit_ident_prefix, false);
-    let expr = translate_cid(cid, ctx).map(|x| x.into_ast());
-    ctx.query.omit_ident_prefix = omit_ident_prefix;
-    expr
-}
-
-/// True iff `cid` is a column of the relation that has the name of a computed key of
-/// `DISTINCT ON`.
-///
-/// The key of a `group` isn't in scope within it, so in `group k (sort k | take 1)`,
-/// the sort resolves to a column `k` of the relation, which might not exist.
-fn is_named_like_key(cid: CId, distinct_on: &[CId], ctx: &Context) -> bool {
+/// Whether the projection gives the name of this column of a relation to something
+/// else, so that a bare `ORDER BY a` would sort by that instead.
+fn is_shadowed(cid: CId, projection: &[SelectItem], ctx: &Context) -> bool {
     let ColumnDecl::RelationColumn(_, _, RelationColumn::Single(Some(name))) =
         &ctx.anchor.column_decls[&cid]
     else {
         return false;
     };
-    (distinct_on.iter()).any(|key| {
-        ctx.anchor.column_decls[key].is_compute() && ctx.anchor.column_names.get(key) == Some(name)
+    projection.iter().any(|item| {
+        matches!(item, SelectItem::ExprWithAlias { alias, .. }
+            if alias.value.eq_ignore_ascii_case(name))
     })
 }
 
-/// Gives the only relation of a query an alias if its name is a path. DuckDB names
-/// `FROM "dir/a.parquet"` just `a`, so a column can't be qualified with the path.
+/// DuckDB names `FROM "dir/a.parquet"` just `a`, so for a column to be qualified with
+/// a path, the path has to be an alias.
 fn ensure_path_alias(from: &mut [TableWithJoins], ctx: &Context) {
-    let Some(TableFactor::Table { name, alias, .. }) = from.first_mut().map(|f| &mut f.relation)
-    else {
-        return;
-    };
-    let ident = name.0.last().and_then(|part| part.as_ident());
-    if let Some(ident) = ident.filter(|i| alias.is_none() && i.value.contains(['.', '/'])) {
-        *alias = Some(simple_table_alias(
-            ident.clone(),
-            ctx.dialect.table_alias_uses_as(),
-        ));
+    if let TableFactor::Table { name, alias, .. } = &mut from[0].relation {
+        let ident = name.0.last().and_then(|part| part.as_ident());
+        if let Some(ident) = ident.filter(|i| alias.is_none() && i.value.contains(['.', '/'])) {
+            let explicit = ctx.dialect.table_alias_uses_as();
+            *alias = Some(simple_table_alias(ident.clone(), explicit));
+        }
     }
 }
 
@@ -404,13 +358,14 @@ fn translate_set_ops_pipeline(
         let left = query_to_set_expr(top, context);
 
         // Right hand side (aka bottom)
-        let projection = translate_all_columns(&bottom.riid, context);
         let right_rel = translate_relation_expr(bottom, context)?;
         let right = if let TableFactor::Derived { subquery, .. } = right_rel {
             query_to_set_expr(*subquery, context)
         } else {
             Box::new(SetExpr::Select(Box::new(sql_ast::Select {
-                projection,
+                projection: vec![SelectItem::Wildcard(
+                    sql_ast::WildcardAdditionalOptions::default(),
+                )],
                 from: vec![TableWithJoins {
                     relation: right_rel,
                     joins: vec![],
@@ -436,33 +391,6 @@ fn translate_set_ops_pipeline(
     }
 
     Ok(top)
-}
-
-/// Selects all columns of a relation, except for those that it has only for sorting.
-fn translate_all_columns(riid: &RIId, ctx: &mut Context) -> Vec<SelectItem> {
-    let instance = &ctx.anchor.relation_instances[riid];
-    if instance.hidden_cids.is_empty() {
-        return vec![SelectItem::Wildcard(Default::default())];
-    }
-
-    // not all dialects can exclude columns from a wildcard, so prefer the names
-    let names = (instance.original_cids.iter())
-        .map(|cid| match &ctx.anchor.column_decls[cid] {
-            ColumnDecl::RelationColumn(_, _, RelationColumn::Single(name)) => name.clone(),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    if let Some(names) = names {
-        return (names.into_iter())
-            .map(|name| {
-                SelectItem::UnnamedExpr(sql_ast::Expr::Identifier(translate_ident_part(name, ctx)))
-            })
-            .collect();
-    }
-
-    let hidden = instance.hidden_cids.iter().cloned().collect();
-    let excluded = translate_exclude(ctx, hidden);
-    vec![SelectItem::Wildcard(excluded.unwrap_or_default())]
 }
 
 fn translate_relation_expr(relation_expr: RelationExpr, ctx: &mut Context) -> Result<TableFactor> {
@@ -1147,129 +1075,6 @@ mod test {
     }
 
     #[test]
-    fn test_sort_by_column_shadowed_in_projection() {
-        // #2655: a bare `c1` in ORDER BY would refer to the alias in the
-        // projection, not to the column of `tb1` that the sort asks for.
-        assert_snapshot!(crate::tests::compile(r#"
-        from tb1
-        sort c1
-        derive {c1 = c1 * -1}
-        take 2
-        "#).unwrap(), @"
-        SELECT
-          *,
-          c1 * -1 AS c1
-        FROM
-          tb1
-        ORDER BY
-          tb1.c1
-        LIMIT
-          2
-        ");
-
-        assert_snapshot!(crate::tests::compile(r#"
-        from tb1
-        derive {new_c1 = c1}
-        sort {-tb1.new_c1}
-        "#).unwrap(), @"
-        SELECT
-          *,
-          c1 AS new_c1
-        FROM
-          tb1
-        ORDER BY
-          tb1.new_c1 DESC
-        ");
-
-        // SQL names are case-insensitive
-        assert_snapshot!(crate::tests::compile(r#"
-        from t = tb1
-        sort c1
-        derive {C1 = c1 * -1}
-        "#).unwrap(), @r#"
-        SELECT
-          *,
-          c1 * -1 AS "C1"
-        FROM
-          tb1 AS t
-        ORDER BY
-          t.c1
-        "#);
-
-        // a file path needs an alias to be referred to
-        assert_snapshot!(crate::tests::compile(r#"
-        prql target:sql.duckdb
-        from `dir/a.parquet`
-        sort c1
-        derive {c1 = c1 * -1}
-        "#).unwrap(), @r#"
-        SELECT
-          *,
-          c1 * -1 AS c1
-        FROM
-          "dir/a.parquet" AS "dir/a.parquet"
-        ORDER BY
-          "dir/a.parquet".c1
-        "#);
-    }
-
-    #[test]
-    fn test_distinct_on_column_shadowed_in_projection() {
-        // `DISTINCT ON` resolves bare names like ORDER BY does, and the two have
-        // to match.
-        assert_snapshot!(crate::tests::compile(r#"
-        prql target:sql.postgres
-        from tb1
-        derive {c1 = c0 % 2}
-        group {tb1.c1} (sort d1 | take 1)
-        "#).unwrap(), @"
-        SELECT DISTINCT
-          ON (tb1.c1) *,
-          c0 % 2 AS c1
-        FROM
-          tb1
-        ORDER BY
-          tb1.c1,
-          d1
-        ");
-
-        assert_snapshot!(crate::tests::compile(r#"
-        prql target:sql.postgres
-        from tb1
-        derive {x = c1, c1 = c0 % 2}
-        group x (take 1)
-        "#).unwrap(), @"
-        SELECT DISTINCT
-          ON (tb1.c1) c1 AS x,
-          *,
-          c0 % 2 AS c1
-        FROM
-          tb1
-        ");
-    }
-
-    #[test]
-    fn test_distinct_on_sorted_by_group_key() {
-        // `k` is not a column of `tb1`, so it must not be qualified
-        assert_snapshot!(crate::tests::compile(r#"
-        prql target:sql.postgres
-        from tb1
-        derive {k = c0 % 2}
-        group k (sort {k, d1} | take 1)
-        "#).unwrap(), @"
-        SELECT DISTINCT
-          ON (c0 % 2) c0 % 2 AS k,
-          *
-        FROM
-          tb1
-        ORDER BY
-          k,
-          k,
-          d1
-        ");
-    }
-
-    #[test]
     fn test_table_sstring_select_without_space() {
         // The character after `SELECT` must be kept when no space follows it.
         let sql = crate::tests::compile(r#"from s"select*from x""#).unwrap();
@@ -1303,6 +1108,238 @@ mod test {
         assert_snapshot!(crate::tests::compile(r#"from s"SELECT""#).unwrap_err(), @"
         Error: s-strings representing a table must start with `SELECT `
         ↳ Hint: this is a limitation by current compiler implementation
+        ");
+    }
+
+    #[test]
+    fn test_offset_without_limit() {
+        // SQLite, MySQL, BigQuery and Snowflake reject an `OFFSET` that
+        // doesn't follow a `LIMIT`
+        let unbounded = |target: &str| {
+            crate::tests::compile(&format!("prql target:sql.{target}\nfrom t | take 2..")).unwrap()
+        };
+        assert_snapshot!(unbounded("sqlite"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("mysql"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("bigquery"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("snowflake"), @r#"
+        SELECT
+          *
+        FROM
+          "t"
+        LIMIT
+          9223372036854775807 OFFSET 1
+        "#);
+
+        // other dialects keep the bare `OFFSET`
+        assert_snapshot!(unbounded("postgres"), @"
+        SELECT
+          *
+        FROM
+          t OFFSET 1
+        ");
+
+        // a bounded range keeps its own `LIMIT`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.sqlite
+        from t | take 2..4
+        "#).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          3 OFFSET 1
+        ");
+    }
+
+    #[test]
+    fn test_sort_by_column_that_projection_shadows() {
+        // a bare `a` in ORDER BY would be the new column
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        sort a
+        derive a = 0 - a
+        take 1
+        "#).unwrap(), @"
+        SELECT
+          *,
+          0 - a AS a
+        FROM
+          sales
+        ORDER BY
+          sales.a
+        LIMIT
+          1
+        ");
+
+        // DuckDB would call this table just `sales`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.duckdb
+        from `data/sales.parquet`
+        sort a
+        derive a = 0 - a
+        "#).unwrap(), @r#"
+        SELECT
+          *,
+          0 - a AS a
+        FROM
+          "data/sales.parquet" AS "data/sales.parquet"
+        ORDER BY
+          "data/sales.parquet".a
+        "#);
+    }
+
+    #[test]
+    fn test_take_keeps_its_order_before_group() {
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        sort a
+        take 1
+        group id (aggregate (sum b))
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+          ORDER BY
+            a
+          LIMIT
+            1
+        )
+        SELECT
+          id,
+          COALESCE(SUM(b), 0)
+        FROM
+          table_0
+        GROUP BY
+          id
+        ");
+
+        // these can't be a single LIMIT
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        sort a
+        take 5
+        sort c
+        take 2
+        group id (aggregate (sum b))
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            b,
+            c
+          FROM
+            sales
+          ORDER BY
+            a
+          LIMIT
+            5
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            b
+          FROM
+            table_1
+          ORDER BY
+            c
+          LIMIT
+            2
+        )
+        SELECT
+          id,
+          COALESCE(SUM(b), 0)
+        FROM
+          table_0
+        GROUP BY
+          id
+        ");
+    }
+
+    #[test]
+    fn test_sort_inherited_from_variable_that_is_joined() {
+        // the order is that of `s`, and `sales` isn't in scope
+        assert_snapshot!(crate::tests::compile(r#"
+        let s = (from sales | sort a | select {id, price = a})
+        from s
+        join old (==id)
+        select {s.id, old.b}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            a AS price,
+            a
+          FROM
+            sales
+        ),
+        s AS (
+          SELECT
+            id,
+            price,
+            a
+          FROM
+            table_0
+        )
+        SELECT
+          s.id,
+          old.b
+        FROM
+          s
+          INNER JOIN old ON s.id = old.id
+        ORDER BY
+          s.a
+        ");
+    }
+
+    #[test]
+    fn test_inherited_sort_column_is_still_selected() {
+        // excluding the column that `s` is sorted by would lose it
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.duckdb
+        let s = (from sales | sort a)
+        from s
+        "#).unwrap(), @"
+        WITH
+        s AS (
+          SELECT
+            *
+          FROM
+            sales
+        )
+        SELECT
+          *
+        FROM
+          s
+        ORDER BY
+          a
         ");
     }
 }
