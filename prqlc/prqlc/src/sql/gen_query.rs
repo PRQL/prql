@@ -203,7 +203,7 @@ fn translate_select_pipeline(
                 .map(|s| {
                     // a column that isn't selected has no alias to refer to
                     ctx.query.pre_projection = !selected.contains(&s.column);
-                    let is_shadowed = is_shadowed(s.column, &projection, ctx);
+                    let is_shadowed = is_shadowed(s.column, &projection, &distinct, ctx);
                     if is_shadowed {
                         ensure_path_alias(&mut from, ctx);
                     }
@@ -296,15 +296,25 @@ fn translate_select_pipeline(
 
 /// Whether the projection gives the name of this column of a relation to something
 /// else, so that a bare `ORDER BY a` would sort by that instead.
-fn is_shadowed(cid: CId, projection: &[SelectItem], ctx: &Context) -> bool {
+fn is_shadowed(
+    cid: CId,
+    projection: &[SelectItem],
+    distinct: &Option<sql_ast::Distinct>,
+    ctx: &Context,
+) -> bool {
     let ColumnDecl::RelationColumn(_, _, RelationColumn::Single(Some(name))) =
         &ctx.anchor.column_decls[&cid]
     else {
         return false;
     };
+    // a group's key, named in that group, means the key itself
+    let keys = match distinct {
+        Some(sql_ast::Distinct::On(keys)) => keys.as_slice(),
+        _ => &[],
+    };
     projection.iter().any(|item| {
-        matches!(item, SelectItem::ExprWithAlias { alias, .. }
-            if alias.value.eq_ignore_ascii_case(name))
+        matches!(item, SelectItem::ExprWithAlias { alias, expr }
+            if alias.value.eq_ignore_ascii_case(name) && !keys.contains(expr))
     })
 }
 
@@ -1208,6 +1218,27 @@ mod test {
         ORDER BY
           "data/sales.parquet".a
         "#);
+    }
+
+    #[test]
+    fn test_sort_by_key_of_group() {
+        // `k` is the group's key; `sales` has no such column
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.duckdb
+        from sales
+        derive {k = a + b}
+        group {k} (sort {k, id} | take 1)
+        "#).unwrap(), @"
+        SELECT DISTINCT
+          ON (a + b) a + b AS k,
+          *
+        FROM
+          sales
+        ORDER BY
+          k,
+          k,
+          id
+        ");
     }
 
     #[test]
