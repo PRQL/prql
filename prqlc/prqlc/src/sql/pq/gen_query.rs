@@ -31,8 +31,7 @@ pub(in super::super) fn compile_query(
         maybe_dialect.unwrap_or_default()
     };
 
-    let (anchor, main_relation) =
-        AnchorContext::of(query, dialect.handler().column_exclude().is_some());
+    let (anchor, main_relation) = AnchorContext::of(query);
 
     let mut ctx = Context::new(dialect, anchor);
 
@@ -350,20 +349,12 @@ fn compile_loop(
 }
 
 fn ensure_names(transforms: &[pq::SqlTransform], ctx: &mut AnchorContext) {
-    let select = (transforms.iter()).find_map(|t| t.as_super().and_then(|t| t.as_select()));
-    if let Some(selected) = select {
-        ctx.yield_shadowed_names(selected);
-    }
-
     for t in transforms {
         if let pq::SqlTransform::Super(rq::Transform::Sort(columns))
         | pq::SqlTransform::Sort(columns) = t
         {
             for r in columns {
-                // a relation's column goes by the name it has there
-                if ctx.column_decls[&r.column].is_compute() {
-                    ctx.ensure_column_name(r.column);
-                }
+                ctx.ensure_column_name(r.column);
             }
         }
     }

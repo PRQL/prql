@@ -1,0 +1,9 @@
+---
+source: prqlc/prqlc/tests/integration/queries.rs
+expression: "# mssql:test\nfrom tracks\nsort {+track_id}\ntake 3500..\nselect {track_id, name}\n"
+input_file: prqlc/prqlc/tests/integration/queries/take_unbounded.prql
+---
+from tracks
+sort {+track_id}
+take 3500..
+select {track_id, name}

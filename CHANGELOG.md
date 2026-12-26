@@ -36,6 +36,14 @@
 
 **Fixes**:
 
+- `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
+  the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
+  which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
@@ -175,6 +183,9 @@
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the
   out-of-scope `u.x`. (@prql-bot, #6527)
+- A new column keeps the name it takes from a selected one, as in `select a |
+  derive a = a * 2`. With a `sort` or a later `filter`, it was dropped or
+  returned as `_expr_0`. (@max-sixty, #6736)
 - Joining a pipeline that selects an unnamed expression no longer panics when
   the joined columns are selected implicitly, as in
   `from t | join (from u | select {a + 1, x}) (==x)`; the expression is now
@@ -426,12 +437,6 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
-- A derived column that takes the name of one of the table's own, as in
-  `derive {total = total * 0}`, is the one a later step reads. It previously
-  read the original column in DuckDB and SQLite, and was ambiguous in Postgres.
-  (@max-sixty, #6727)
-- A derived column that reuses the name of a selected one is no longer dropped,
-  or returned under a generated name. (@max-sixty, #6736)
 
 **Documentation**:
 
