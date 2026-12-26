@@ -206,6 +206,10 @@ fn translate_select_pipeline(
     let (fetch, limit) = if ctx.dialect.use_fetch() {
         (limit.map(|l| fetch_of_i64(l, ctx)), None)
     } else {
+        let limit = match limit {
+            None if offset.is_some() => ctx.dialect.unbounded_limit(),
+            limit => limit,
+        };
         (None, limit.map(expr_of_i64))
     };
 
@@ -1066,6 +1070,68 @@ mod test {
         assert_snapshot!(crate::tests::compile(r#"from s"SELECT""#).unwrap_err(), @"
         Error: s-strings representing a table must start with `SELECT `
         ↳ Hint: this is a limitation by current compiler implementation
+        ");
+    }
+
+    #[test]
+    fn test_offset_without_limit() {
+        // SQLite, MySQL, BigQuery and Snowflake reject an `OFFSET` that
+        // doesn't follow a `LIMIT`
+        let unbounded = |target: &str| {
+            crate::tests::compile(&format!("prql target:sql.{target}\nfrom t | take 2..")).unwrap()
+        };
+        assert_snapshot!(unbounded("sqlite"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("mysql"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("bigquery"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("snowflake"), @r#"
+        SELECT
+          *
+        FROM
+          "t"
+        LIMIT
+          9223372036854775807 OFFSET 1
+        "#);
+
+        // other dialects keep the bare `OFFSET`
+        assert_snapshot!(unbounded("postgres"), @"
+        SELECT
+          *
+        FROM
+          t OFFSET 1
+        ");
+
+        // a bounded range keeps its own `LIMIT`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.sqlite
+        from t | take 2..4
+        "#).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          3 OFFSET 1
         ");
     }
 }
