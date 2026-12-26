@@ -180,7 +180,13 @@ impl PlFold for Flattener {
                         // spec, a join retains the order of the left (input) side.
                         let kind = match kind {
                             TransformKind::Join { .. } | TransformKind::Append(_) => {
-                                fold_transform_kind(&mut Flattener::default(), kind)?
+                                let mut inner = Flattener {
+                                    replace_map: std::mem::take(&mut self.replace_map),
+                                    ..Default::default()
+                                };
+                                let kind = fold_transform_kind(&mut inner, kind)?;
+                                self.replace_map = inner.replace_map;
+                                kind
                             }
                             _ => fold_transform_kind(self, kind)?,
                         };
@@ -558,6 +564,23 @@ mod tests {
         FROM
           t
           INNER JOIN table_0 ON true
+        ");
+
+        // The relation can still refer to the parameter of the outer pipeline.
+        let query = r#"
+        from t
+        window rolling:2 (rows -> (from u | append rows))
+        "#;
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *
+        FROM
+          u
+        UNION ALL
+        SELECT
+          *
+        FROM
+          t
         ");
     }
 }
