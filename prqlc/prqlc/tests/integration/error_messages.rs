@@ -797,17 +797,88 @@ fn append_by_name_unnamed() {
 fn missing_argument_hint_without_function_name() {
     // The hint's fallback branch (no name hint on the function type) shouldn't
     // end up with a doubled `?`.
-    assert_snapshot!(compile(r"from x | select (std.not)").unwrap_err(), @"
+    assert_snapshot!(compile(r"sort a | take 1").unwrap_err(), @"
     Error:
        ╭─[ :1:10 ]
        │
-     1 │ from x | select (std.not)
-       │          ────────┬───────
-       │                  ╰───────── main expected type `relation`, but found type `func ? -> ?`
+     1 │ sort a | take 1
+       │          ───┬──
+       │             ╰──── main expected type `relation`, but found type `func ? -> ?`
        │
        │ Help: Argument might be missing in this function call?
        │
        │ Note: Type `relation` expands to `[{..}]`
+    ───╯
+    ");
+}
+
+#[test]
+fn function_as_value() {
+    // A transform where a value is expected (#3806)
+    assert_snapshot!(compile(r"
+    from invoices
+    group billing_country (
+      aggregate (
+        sort {total}
+        take 1
+      )
+    )
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :6:9 ]
+       │
+     6 │         take 1
+       │         ───┬──
+       │            ╰──── function std.aggregate, param `columns` expected a value, but found a transform
+       │
+       │ Help: a transform applies to a relation, so it might need to be a pipeline step of its own, outside `aggregate`
+    ───╯
+    ");
+
+    // The step at fault is an earlier one than the pipeline's last
+    assert_snapshot!(compile(r"
+    from invoices
+    derive (take 1)
+    filter total > 5
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:13 ]
+       │
+     3 │     derive (take 1)
+       │             ───┬──
+       │                ╰──── function std.derive, param `columns` expected a value, but found a transform
+       │
+       │ Help: a transform applies to a relation, so it might need to be a pipeline step of its own, outside `derive`
+    ───╯
+    ");
+
+    // A function that might be meant to take a transform
+    assert_snapshot!(compile(r"
+    let per_a = pipe rel <relation> -> <relation> (rel | group a (pipe))
+    from t
+    per_a (take 1)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :4:12 ]
+       │
+     4 │     per_a (take 1)
+       │            ───┬──
+       │               ╰──── function per_a, param `pipe` expected a value, but found a transform
+       │
+       │ Help: a param that takes a transform requires a type: `pipe <transform>`
+    ───╯
+    ");
+
+    // A function that is missing an argument
+    assert_snapshot!(compile(r"from x | select (std.not)").unwrap_err(), @"
+    Error:
+       ╭─[ :1:18 ]
+       │
+     1 │ from x | select (std.not)
+       │                  ───┬───
+       │                     ╰───── function std.select, param `columns` expected a value, but found a function
+       │
+       │ Help: Argument might be missing to function std.not?
     ───╯
     ");
 }
