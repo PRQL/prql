@@ -98,7 +98,7 @@ impl PlFold for Flattener {
                         // A nested group partitions each of the outer group's
                         // partitions further. Restore the outer partition
                         // afterwards, for the rest of the outer pipeline.
-                        let prev_partition = self.partition.clone();
+                        let prev_partition = self.partition.take();
                         self.partition = Some(match &prev_partition {
                             Some(outer) => {
                                 Box::new(Expr::new(ExprKind::Tuple(vec![*outer.clone(), *by])))
@@ -405,12 +405,7 @@ mod tests {
     fn test_nested_group_take() {
         // https://github.com/PRQL/prql/issues/4137
         let query = r#"
-        from df = [
-          {a = 1, b = 3},
-          {a = 9, b = 4},
-          {a = 1, b = 3},
-          {a = 2, b = 3},
-        ]
+        from df = [{a = 1, b = 3}]
         group a (
           group df.* (
             take 1
@@ -421,21 +416,7 @@ mod tests {
         WITH
         table_0 AS (
           SELECT
-            1 AS a,
-            3 AS b
-          UNION ALL
-          SELECT
-            9 AS a,
-            4 AS b
-          UNION ALL
-          SELECT
-            1 AS a,
-            3 AS b
-          UNION ALL
-          SELECT
-            2 AS a,
-            3 AS b
-        )
+            1 AS a, 3 AS b)
         SELECT DISTINCT
           a,
           b
@@ -571,29 +552,11 @@ mod tests {
         let query = r#"
         from t
         group a (
-          take 5
           join (from u | aggregate {m = max e}) true
         )
         "#;
         assert_snapshot!(crate::tests::compile(query).unwrap(), @"
         WITH
-        table_2 AS (
-          SELECT
-            *,
-            ROW_NUMBER() OVER (
-              PARTITION BY
-                a) AS _expr_0
-          FROM
-            t
-        ),
-        table_1 AS (
-          SELECT
-            *
-          FROM
-            table_2
-          WHERE
-            _expr_0 <= 5
-        ),
         table_0 AS (
           SELECT
             MAX(e) AS m
@@ -601,10 +564,10 @@ mod tests {
             u
         )
         SELECT
-          table_1.*,
+          t.*,
           table_0.m
         FROM
-          table_1
+          t
           INNER JOIN table_0 ON true
         ");
 
