@@ -651,6 +651,11 @@ impl DialectHandler for MySqlDialect {
 }
 
 impl DialectHandler for ClickHouseDialect {
+    fn column_exclude(&self) -> Option<ColumnExclude> {
+        // https://clickhouse.com/docs/en/sql-reference/statements/select#except
+        Some(ColumnExclude::Except)
+    }
+
     fn ident_quote(&self) -> char {
         '`'
     }
