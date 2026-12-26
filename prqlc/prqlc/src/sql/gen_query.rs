@@ -9,6 +9,7 @@ use sqlparser::ast::{
     TableFactor, TableWithJoins,
 };
 
+use super::dialect::BigQueryDialect;
 use super::gen_expr::*;
 use super::gen_projection::*;
 use super::operators::translate_operator;
@@ -748,13 +749,17 @@ fn query_to_set_expr(query: sql_ast::Query, context: &mut Context) -> Box<SetExp
     // Some engines (like Postgres) may need the subquery directly as-is or between parentheses
     // to properly match columns for syntaxes like `UNION`, `EXCEPT`, and `INTERSECT`.
     // Incidentally, the parenthesis syntax `(query)` allows for complex queries.
-    let set_expr = if context.dialect.prefers_subquery_parentheses_shorthand() {
+    let is_bigquery = context.dialect.is::<BigQueryDialect>();
+    let opt_replace = is_bigquery.then(|| replace_nulls(&query.body)).flatten();
+    let shorthand = context.dialect.prefers_subquery_parentheses_shorthand();
+    let set_expr = if shorthand && opt_replace.is_none() {
         SetExpr::Query(query.into())
     } else {
         SetExpr::Select(Box::new(Select {
-            projection: vec![SelectItem::Wildcard(
-                sql_ast::WildcardAdditionalOptions::default(),
-            )],
+            projection: vec![SelectItem::Wildcard(sql_ast::WildcardAdditionalOptions {
+                opt_replace,
+                ..Default::default()
+            })],
             from: vec![TableWithJoins {
                 relation: TableFactor::Derived {
                     lateral: false,
@@ -772,6 +777,30 @@ fn query_to_set_expr(query: sql_ast::Query, context: &mut Context) -> Box<SetExp
     };
 
     Box::new(set_expr)
+}
+
+/// BigQuery types a `NULL` in a subquery as INT64, so a set operation can't infer its
+/// type; `REPLACE (NULL AS a)` writes it again in the SELECT around the subquery.
+fn replace_nulls(subquery: &SetExpr) -> Option<sql_ast::ReplaceSelectItem> {
+    let mut items = Vec::new();
+    for item in &subquery.as_select()?.projection {
+        match item {
+            SelectItem::ExprWithAlias {
+                expr: expr @ sql_ast::Expr::Value(value),
+                alias,
+            } if value.value == sql_ast::Value::Null => {
+                items.push(Box::new(sql_ast::ReplaceSelectElement {
+                    expr: expr.clone(),
+                    column_name: alias.clone(),
+                    as_keyword: true,
+                }));
+            }
+            // this might contain the same name, which REPLACE rejects as ambiguous
+            SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => return None,
+            _ => {}
+        }
+    }
+    (!items.is_empty()).then_some(sql_ast::ReplaceSelectItem { items })
 }
 
 fn count_tables(transforms: &[Transform]) -> usize {
@@ -1132,6 +1161,37 @@ mod test {
           t
         LIMIT
           3 OFFSET 1
+        ");
+    }
+
+    #[test]
+    fn test_bigquery_infers_type_of_null_column() {
+        // `dt` would be an INT64 if its only NULL was in the subquery
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.bigquery
+        from sales
+        select {id, dt = null}
+        take 1
+        append (from old | select {id, dt})
+        "#).unwrap(), @"
+        SELECT
+          * REPLACE (NULL AS dt)
+        FROM
+          (
+            SELECT
+              id,
+              NULL AS dt
+            FROM
+              sales
+            LIMIT
+              1
+          ) AS table_2
+        UNION ALL
+        SELECT
+          id,
+          dt
+        FROM
+          old
         ");
     }
 }
