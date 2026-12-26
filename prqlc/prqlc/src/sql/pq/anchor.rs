@@ -194,6 +194,15 @@ pub(super) fn split_off_back(
     (remaining_pipeline, curr_pipeline_rev)
 }
 
+fn contains_any<const C: usize>(set: &HashSet<String>, elements: [&'static str; C]) -> bool {
+    for t in elements {
+        if set.contains(t) {
+            return true;
+        }
+    }
+    false
+}
+
 fn can_materialize(compute: &Compute, inputs_required: &[Requirement]) -> (bool, Complexity) {
     let complexity = infer_complexity(compute);
 
@@ -326,15 +335,6 @@ fn is_split_required(transform: &SqlTransform, following: &mut HashSet<String>) 
         if decl.is_aggregation {
             return false;
         }
-    }
-
-    fn contains_any<const C: usize>(set: &HashSet<String>, elements: [&'static str; C]) -> bool {
-        for t in elements {
-            if set.contains(t) {
-                return true;
-            }
-        }
-        false
     }
 
     let split = match transform {
@@ -558,7 +558,8 @@ pub(super) fn get_requirements(
             Requirements::from_cids(sorts.iter().map(|s| &s.column))
                 // we only use selected columns in ORDER BY, so the columns can have high complexity
                 .allow_up_to(Complexity::Aggregation)
-                .should_select(true)
+                // ... unless a set operation follows, whose columns are fixed
+                .should_select(!contains_any(following, ["Union", "Except", "Intersect"]))
         }
 
         SqlTransform::Sort(sorts) if !following.contains("Aggregate") => {
@@ -741,5 +742,174 @@ impl PqMapper<RIId, RIId, Transform, Transform> for CidRedirector<'_> {
 
     fn fold_super(&mut self, sup: Transform) -> Result<Transform> {
         self.fold_transform(sup)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    #[test]
+    fn test_append_keeps_columns_of_both_relations() {
+        // the operands match by position, so `select` can't reorder just one
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        append old
+        select {a, b, id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        )
+        SELECT
+          a,
+          b,
+          id
+        FROM
+          table_0
+        ");
+    }
+
+    #[test]
+    fn test_append_after_sort_by_unselected_column() {
+        // `a` would be a column that `old` doesn't have
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        sort a
+        take 1
+        select b
+        append (from old | select b)
+        "###).unwrap(), @"
+        SELECT
+          *
+        FROM
+          (
+            SELECT
+              b
+            FROM
+              sales
+            ORDER BY
+              a
+            LIMIT
+              1
+          ) AS table_2
+        UNION ALL
+        SELECT
+          b
+        FROM
+          old
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        let sorted = (from sales | sort a)
+        from sorted
+        append old
+        filter b > 0
+        "###).unwrap(), @"
+        WITH
+        sorted AS (
+          SELECT
+            *
+          FROM
+            sales
+        ),
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            sorted
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          b > 0
+        ");
+    }
+
+    #[test]
+    fn test_append_after_sort_by_first_key_unselected() {
+        // without `a`, `b` isn't an order that was asked for
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        sort {a, b}
+        select {id, b}
+        append (from old | select {id, b})
+        take 3
+        "###).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            id,
+            b
+          FROM
+            old
+        )
+        SELECT
+          id,
+          b
+        FROM
+          table_1
+        LIMIT
+          3
+        ");
+    }
+
+    #[test]
+    fn test_append_to_s_string() {
+        // referring to `b` doesn't move it ahead of `id`
+        assert_snapshot!(crate::tests::compile(r###"
+        from s"SELECT id, b FROM sales"
+        append old
+        filter b > 0
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+        ),
+        table_1 AS (
+          SELECT
+            id,
+            b
+          FROM
+            table_0
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        )
+        SELECT
+          id,
+          b
+        FROM
+          table_1
+        WHERE
+          b > 0
+        ");
     }
 }

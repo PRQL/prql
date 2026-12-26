@@ -36,6 +36,14 @@
 
 **Fixes**:
 
+- `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
+  the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
+  which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
@@ -128,6 +136,9 @@
 - A `group` whose only step is `sort`, such as `group a (sort b)`, no longer
   raises an internal compiler error when another transform follows it or when
   its input is itself a transform. (@prql-bot, #6586)
+- `append`, `remove` and `intersect` keep the columns of both relations when a
+  later step selects, reorders or sorts them. The columns of only one could
+  change, which gave an error or values in the wrong column. (@max-sixty, #6731)
 - A literal passed as a transform's input, such as `5 | select a` or
   `from t | derive x 5`, reports `expected a table or query` at the literal. It
   previously gave an internal compiler error with no location. (@prql-bot,
@@ -426,8 +437,6 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
-- A transform after `append` no longer drops or reorders columns of only one of
-  the relations. (@max-sixty, #6731)
 
 **Documentation**:
 
