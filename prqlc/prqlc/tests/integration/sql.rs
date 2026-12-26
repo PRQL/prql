@@ -2911,6 +2911,8 @@ fn test_take_oracle() {
 fn test_mssql_distinct_fetch() {
     // Issue #5628: MSSQL requires ORDER BY items to appear in SELECT list when DISTINCT is used.
     // Using (SELECT NULL) for ORDER BY with DISTINCT is invalid in MSSQL.
+    // The `take` now sits in its own CTE (#6739), so the FETCH and its
+    // `ORDER BY (SELECT NULL)` never share a SELECT with the DISTINCT.
 
     // Case 1: UnnamedExpr - simple column reference
     assert_snapshot!((compile(r#"
@@ -2921,17 +2923,26 @@ fn test_mssql_distinct_fetch() {
     group {this.`District`} (take 1)
     select {this.`District`}
     "#).unwrap()), @r#"
+    WITH
+    table_0 AS (
+      SELECT
+        "District"
+      FROM
+        t
+      ORDER BY
+        (
+          SELECT
+            NULL) OFFSET 0 ROWS
+      FETCH FIRST
+        100 ROWS ONLY
+    )
     SELECT DISTINCT
       "District"
     FROM
-      t
-    ORDER BY
-      "District" OFFSET 0 ROWS
-    FETCH FIRST
-      100 ROWS ONLY
+      table_0
     "#);
 
-    // Case 2: ExprWithAlias - uses the alias for ORDER BY
+    // Case 2: ExprWithAlias
     assert_snapshot!((compile(r#"
     prql target:sql.mssql
 
@@ -2940,17 +2951,26 @@ fn test_mssql_distinct_fetch() {
     group {d = this.`District`} (take 1)
     select {d}
     "#).unwrap()), @r#"
+    WITH
+    table_0 AS (
+      SELECT
+        "District" AS d
+      FROM
+        t
+      ORDER BY
+        (
+          SELECT
+            NULL) OFFSET 0 ROWS
+      FETCH FIRST
+        100 ROWS ONLY
+    )
     SELECT DISTINCT
-      "District" AS d
+      d
     FROM
-      t
-    ORDER BY
-      d OFFSET 0 ROWS
-    FETCH FIRST
-      100 ROWS ONLY
+      table_0
     "#);
 
-    // Case 3: Multiple columns - uses first column for ORDER BY
+    // Case 3: Multiple columns
     assert_snapshot!((compile(r#"
     prql target:sql.mssql
 
@@ -2959,15 +2979,25 @@ fn test_mssql_distinct_fetch() {
     group {this.`A`, this.`B`} (take 1)
     select {this.`A`, this.`B`}
     "#).unwrap()), @r#"
+    WITH
+    table_0 AS (
+      SELECT
+        "A",
+        "B"
+      FROM
+        t
+      ORDER BY
+        (
+          SELECT
+            NULL) OFFSET 0 ROWS
+      FETCH FIRST
+        100 ROWS ONLY
+    )
     SELECT DISTINCT
       "A",
       "B"
     FROM
-      t
-    ORDER BY
-      "A" OFFSET 0 ROWS
-    FETCH FIRST
-      100 ROWS ONLY
+      table_0
     "#);
 }
 
@@ -3026,6 +3056,33 @@ fn test_distinct_03() {
       employees
     ");
 }
+
+#[test]
+fn test_take_before_distinct() {
+    // SQL applies LIMIT after DISTINCT, so a `take` before the DISTINCT
+    // needs its own relation.
+    assert_snapshot!((compile(r###"
+    from t
+    select {a}
+    take 3
+    group {a} (take 1)
+    "###).unwrap()), @"
+    WITH
+    table_0 AS (
+      SELECT
+        a
+      FROM
+        t
+      LIMIT
+        3
+    )
+    SELECT DISTINCT
+      a
+    FROM
+      table_0
+    ");
+}
+
 #[test]
 fn test_distinct_04() {
     // We want distinct only over first_name and last_name, so we can't use a

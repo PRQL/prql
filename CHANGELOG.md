@@ -47,6 +47,11 @@
   (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
   columns of one input could move ahead of other columns, in an order that
   varied between compiles. (@prql-bot, #6744)
+- A `take` before a `group {…} (take 1)` that compiles to `SELECT DISTINCT` now
+  limits before deduplicating.
+  `from t | select {a} | take 3 | group {a} (take 1)` previously compiled to
+  `SELECT DISTINCT a FROM t LIMIT 3`, which returns up to 3 distinct values from
+  the whole table. (@prql-bot, #6742)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
