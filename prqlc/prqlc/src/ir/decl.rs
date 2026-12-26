@@ -17,12 +17,6 @@ pub struct RootModule {
     pub module: Module,
 
     pub span_map: HashMap<usize, Span>,
-
-    /// References to variables, in the order they were resolved: the id of the
-    /// resulting expression, the variable, and where the reference is. With
-    /// `let name = a`, `a` and `name` have the same id. Used only to explain errors.
-    #[serde(skip)]
-    pub variable_refs: Vec<(usize, pl::Ident, Option<Span>)>,
 }
 
 #[derive(Default, PartialEq, Serialize, Deserialize, Clone)]

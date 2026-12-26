@@ -71,29 +71,9 @@ impl Resolver<'_> {
                     let available_names = available_names.iter().map(Ident::to_string).join(", ");
                     res = res.push_hint(format!("available columns: {available_names}"));
                 }
-                if let Some(hint) = self.explain_missing_column(ident) {
-                    res = res.push_hint(hint);
-                }
             }
         }
         res
-    }
-
-    /// Finds an input that has the value of a variable instead of the missing
-    /// column `ident`.
-    fn explain_missing_column(&self, ident: &Ident) -> Option<String> {
-        // `foo` in `foo.name`
-        let qualifier = (ident.path.last()).filter(|q| *q != NS_THIS && *q != NS_THAT);
-        [NS_THIS, NS_THAT].into_iter().find_map(|frame| {
-            let frame = self.root_mod.module.names.get(frame)?.kind.as_module()?;
-            frame.as_decls().into_iter().find_map(|(input, decl)| {
-                let (table, _) = decl.kind.as_instance_of()?;
-                if qualifier.is_some_and(|q| input.path.last() != Some(q)) {
-                    return None;
-                }
-                (self.root_mod).explain_variable_as_column(table, Some(&ident.name))
-            })
-        })
     }
 
     fn collect_columns_in_module(&mut self, mod_name: &str) -> Vec<Ident> {
@@ -424,138 +404,6 @@ fn ambiguous_error(idents: HashSet<Ident>, replace_name: Option<&String>) -> Err
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
-
-    // A variable takes precedence over a column of an unknown table, and its
-    // value is an unnamed column (#3853).
-    #[test]
-    fn test_variable_selected_instead_of_column() {
-        assert_snapshot!(crate::tests::compile("
-        let name = 'asdf'
-        let foo = (from sometable | select {id, name})
-        from foo
-        ").unwrap_err(), @"
-        Error:
-           ╭─[ :4:9 ]
-           │
-         4 │         from foo
-           │         ────┬───
-           │             ╰───── This table contains a column without a name, which cannot be referenced
-           │
-           │ Help: in `foo`, `name` refers to a variable; `this.name` would refer to a column, and `name = name` would name the variable's value
-        ───╯
-        ");
-
-        assert_snapshot!(crate::tests::compile("
-        let name = 'asdf'
-        let foo = (from sometable | select {id, name})
-        from foo | select {id, name = foo.name}
-        ").unwrap_err(), @"
-        Error:
-           ╭─[ :4:39 ]
-           │
-         4 │         from foo | select {id, name = foo.name}
-           │                                       ────┬───
-           │                                           ╰───── Unknown name `foo.name`
-           │
-           │ Help: available columns: foo.id
-           │
-           │ Note: in `foo`, `name` refers to a variable; `this.name` would refer to a column, and `name = name` would name the variable's value
-        ───╯
-        ");
-
-        // following the hint
-        assert_snapshot!(crate::tests::compile("
-        let name = 'asdf'
-        let foo = (from sometable | select {id, this.name})
-        from foo | select {id, foo.name}
-        ").unwrap(), @"
-        WITH
-        foo AS (
-          SELECT
-            id,
-            name
-          FROM
-            sometable
-        )
-        SELECT
-          id,
-          name
-        FROM
-          foo
-        ");
-
-        // variables that are defined as one another have the same value, and the
-        // one that `foo` refers to is named, even if another table refers to `a`
-        assert_snapshot!(crate::tests::compile("
-        let a = 'x'
-        let b = a
-        let name = b
-        let foo = (from sometable | select {id, name})
-        from foo
-        ").unwrap_err(), @"
-        Error:
-           ╭─[ :6:9 ]
-           │
-         6 │         from foo
-           │         ────┬───
-           │             ╰───── This table contains a column without a name, which cannot be referenced
-           │
-           │ Help: in `foo`, `name` refers to a variable; `this.name` would refer to a column, and `name = name` would name the variable's value
-        ───╯
-        ");
-        assert_snapshot!(crate::tests::compile("
-        let a = 'x'
-        let b = a
-        let name = b
-        let foo = (from sometable | select {id, name})
-        let bar = (from sometable | select {id, a})
-        from foo
-        ").unwrap_err(), @"
-        Error:
-           ╭─[ :7:9 ]
-           │
-         7 │         from foo
-           │         ────┬───
-           │             ╰───── This table contains a column without a name, which cannot be referenced
-           │
-           │ Help: in `foo`, `name` refers to a variable; `this.name` would refer to a column, and `name = name` would name the variable's value
-        ───╯
-        ");
-
-        // the other table isn't the one that is missing a column
-        assert_snapshot!(crate::tests::compile("
-        let name = 'asdf'
-        let foo = (from sometable | select {id, name})
-        let bar = (from sometable | select {id})
-        from foo | join bar (==id) | select {bar.name}
-        ").unwrap_err(), @"
-        Error:
-           ╭─[ :5:46 ]
-           │
-         5 │         from foo | join bar (==id) | select {bar.name}
-           │                                              ────┬───
-           │                                                  ╰───── Unknown name `bar.name`
-           │
-           │ Help: available columns: foo.id, bar.id
-        ───╯
-        ");
-
-        // no variable is involved
-        assert_snapshot!(crate::tests::compile("
-        let foo = (from sometable | select {id, x + 1})
-        from foo
-        ").unwrap_err(), @"
-        Error:
-           ╭─[ :3:9 ]
-           │
-         3 │         from foo
-           │         ────┬───
-           │             ╰───── This table contains a column without a name, which cannot be referenced
-           │
-           │ Help: an alias might be missing, or a later column might have taken the name
-        ───╯
-        ");
-    }
 
     #[test]
     fn test_self_import_is_an_error() {

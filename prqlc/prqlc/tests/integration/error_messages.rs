@@ -1169,3 +1169,25 @@ fn test_non_transform_applied_to_relation() {
     ───╯
     ");
 }
+
+#[test]
+fn unnamed_column_from_variable() {
+    // `name` is the variable, so the table has no column of that name. #3853
+    let query =
+        |column| format!("let name = 'a'\nlet foo = (from t | select {{id, {column}}})\nfrom foo");
+    assert_snapshot!(compile(&query("name")).unwrap_err(), @"
+    Error:
+       ╭─[ :3:1 ]
+       │
+     3 │ from foo
+       │ ────┬───
+       │     ╰───── This table contains unnamed columns that need to be referenced by name
+       │
+       │ Help: the name may have been overridden later in the pipeline, or may refer to a variable; `this.name` refers to a column, and `name = name` names the variable's value
+    ───╯
+    ");
+
+    // As the hint suggests
+    compile(&query("this.name")).unwrap();
+    compile(&query("name = name")).unwrap();
+}

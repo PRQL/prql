@@ -36,6 +36,14 @@
 
 **Fixes**:
 
+- `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
+  the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
+  which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
@@ -426,9 +434,8 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
-- Where a `let` variable shares a column's name, the error for reading that
-  column from another table says that the name refers to the variable, and how
-  to write either. (@max-sixty, #6728)
+- The error for a table with an unnamed column says that the column's name might
+  refer to a variable, and how to write either. (@max-sixty, #6728)
 
 **Documentation**:
 

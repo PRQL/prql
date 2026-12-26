@@ -260,8 +260,11 @@ impl Module {
 
                         log::trace!("find_input_by_name {input_name} {:#?}", lineage.inputs);
                         let input = lineage.find_input_by_name(input_name).unwrap();
-                        let order = lineage.inputs.iter().position(|i| i.id == input.id);
-                        let order = order.unwrap();
+                        // Order the input among the frame's columns, at the
+                        // position of its first column. Its position among
+                        // the inputs would share numbers with the columns,
+                        // leaving their relative order to hash iteration.
+                        let order = col_index + 1;
 
                         let mut sub_ns = Module::default();
 
@@ -446,51 +449,6 @@ impl RootModule {
         };
         self.module.insert(ident, decl).unwrap();
         Ok(())
-    }
-
-    /// Explains an unnamed column of a table that is the value of a variable, as
-    /// `name` is in `let name = 'a'` and `let foo = (from t | select {id, name})`,
-    /// where a column of `t` might have been meant. With `column`, looks only for
-    /// a variable of that name.
-    pub(super) fn explain_variable_as_column(
-        &self,
-        table: &Ident,
-        column: Option<&str>,
-    ) -> Option<String> {
-        let table_decl = self.module.get(table)?.kind.as_table_decl()?;
-        let table_expr = table_decl.expr.as_relation_var()?;
-        let lineage = table_expr.lineage.as_ref()?;
-        let unnamed: HashSet<usize> = (lineage.columns.iter())
-            .filter_map(|col| match col {
-                LineageColumn::Single {
-                    name: None,
-                    target_id,
-                    ..
-                } => Some(*target_id),
-                _ => None,
-            })
-            .collect();
-
-        let is_in_table = |span: &Option<Span>| {
-            table_expr.span.zip(*span).is_some_and(|(table, span)| {
-                table.source_id == span.source_id
-                    && table.start <= span.start
-                    && span.end <= table.end
-            })
-        };
-
-        let (_, variable, _) = (self.variable_refs.iter())
-            .filter(|(id, _, _)| unnamed.contains(id))
-            .filter(|(_, ident, _)| column.is_none_or(|column| column == ident.name))
-            // leaves out function parameters, which are out of scope by now
-            .filter(|(_, ident, _)| self.module.get(ident).is_some())
-            // the last reference, preferably one that is written in the table
-            .max_by_key(|(_, _, span)| is_in_table(span))?;
-        Some(format!(
-            "in `{}`, `{variable}` refers to a variable; `this.{name}` would refer to a column, and `{name} = {variable}` would name the variable's value",
-            table.name,
-            name = variable.name
-        ))
     }
 
     /// Finds that main pipeline given a path to either main itself or its parent module.
@@ -770,6 +728,149 @@ mod tests {
           *
         FROM
           bar
+        ");
+    }
+
+    // A joined input's namespace sorts among the frame's columns by the
+    // position of its first column, so columns of the left side that aren't
+    // in an input namespace keep their place before it (#6743).
+    #[test]
+    fn test_exclusion_after_join_keeps_column_order() {
+        use insta::assert_snapshot;
+
+        let query = r#"
+        from t
+        select {id = 1, x = 2}
+        join b = (from u | select {id, y}) (==id)
+        select !{x}
+        "#;
+        let first = crate::tests::compile(query).unwrap();
+        // the order used to depend on hash iteration, varying between runs
+        for _ in 0..20 {
+            assert_eq!(crate::tests::compile(query).unwrap(), first);
+        }
+        assert_snapshot!(first, @"
+        WITH
+        table_1 AS (
+          SELECT
+            1 AS id
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            y
+          FROM
+            u
+        )
+        SELECT
+          table_1.id,
+          table_0.id,
+          table_0.y
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.id = table_0.id
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        derive {k = 1}
+        select {id, k, x}
+        join b = (from u | select {id, y}) (==id)
+        select !{x}
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            1 AS k
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            y
+          FROM
+            u
+        )
+        SELECT
+          table_1.id,
+          table_1.k,
+          table_0.id,
+          table_0.y
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.id = table_0.id
+        ");
+
+        // a column between two of an input's columns keeps its place
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        derive {k = 1}
+        select {id, k, x}
+        join b = (from u | select {id, y}) (==id)
+        select !{t.id}
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            1 AS k,
+            x,
+            id
+          FROM
+            t
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            y
+          FROM
+            u
+        )
+        SELECT
+          table_1.k,
+          table_1.x,
+          table_0.id,
+          table_0.y
+        FROM
+          table_1
+          INNER JOIN table_0 ON table_1.id = table_0.id
+        ");
+
+        // columns of different joined inputs interleave in their input order
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        select {x, y}
+        join b = (from u | select {z, p}) (x == b.z)
+        join c = (from v | select {w, r}) (x == c.w)
+        select {t.x, c.w, b.z, c.r}
+        select !{c.w}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            z,
+            p
+          FROM
+            u
+        ),
+        table_1 AS (
+          SELECT
+            w,
+            r
+          FROM
+            v
+        )
+        SELECT
+          t.x,
+          table_0.z,
+          table_1.r
+        FROM
+          t
+          INNER JOIN table_0 ON t.x = table_0.z
+          INNER JOIN table_1 ON t.x = table_1.w
         ");
     }
 }
