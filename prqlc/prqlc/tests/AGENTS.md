@@ -16,7 +16,7 @@
 - **`integration/dbs/`** — Database runners for executing queries against real
   databases.
 - **`integration/project/`** — A multi-file project used by the CLI tests in
-  `src/cli/test.rs`.
+  `integration/cli/`.
 
 ## Guidelines
 

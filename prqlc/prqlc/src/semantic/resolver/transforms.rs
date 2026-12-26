@@ -1840,6 +1840,56 @@ mod tests {
         ");
     }
 
+    /// The columns of a relation that is expanded keep the order of the frame.
+    #[test]
+    fn test_named_pipeline_keeps_order() {
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        x = (from sales | select {p = a * 2, q = 3, this.*})
+        join details (==id)
+        select !{details.id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a * 2 AS p,
+            3 AS q,
+            *
+          FROM
+            sales
+        )
+        SELECT
+          table_0.*,
+          details.* EXCLUDE (id)
+        FROM
+          table_0
+          INNER JOIN details ON table_0.id = details.id
+        ");
+
+        // `id` is one of the columns that the wildcard covers
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        x = (from sales | derive {p = a * 2} | group {id} (take 1))
+        join details (==id)
+        select !{details.id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT DISTINCT
+            ON (id) *,
+            a * 2 AS p
+          FROM
+            sales
+        )
+        SELECT
+          table_0.*,
+          details.* EXCLUDE (id)
+        FROM
+          table_0
+          INNER JOIN details ON table_0.id = details.id
+        ");
+    }
+
     /// Only a tuple that holds the relation's wildcard renames the relation.
     #[test]
     fn test_named_tuple_keeps_relation_name() {

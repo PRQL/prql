@@ -1,6 +1,6 @@
 use itertools::Itertools;
 
-use crate::ir::decl::{DeclKind, Module};
+use crate::ir::decl::{Decl, DeclKind, Module};
 use crate::ir::pl;
 use crate::ir::pl::PlFold;
 use crate::pr::{Ty, TyKind, TyTupleField};
@@ -400,55 +400,95 @@ impl Resolver<'_> {
         Self::construct_tuple_from_module(&mut self.id, &prefix, module)
     }
 
+    /// The columns of `module`, in the order of the frame's columns. Columns of
+    /// an input are nested in a tuple named after it; an input whose columns
+    /// other columns separate gets one tuple per run.
     pub fn construct_tuple_from_module(
         id: &mut IdGenerator<usize>,
         prefix: &[&String],
         module: &Module,
     ) -> Vec<pl::Expr> {
-        let mut res = Vec::new();
+        Self::ordered_module_columns(id, prefix, module)
+            .into_iter()
+            .map(|(_, field)| field)
+            .collect()
+    }
 
+    /// The fields of `module`, each with the frame position it sorts by.
+    fn ordered_module_columns(
+        id: &mut IdGenerator<usize>,
+        prefix: &[&String],
+        module: &Module,
+    ) -> Vec<(usize, pl::Expr)> {
         // The input that provides this module's wildcard, if there is one. The
         // wildcard covers all of the input's own columns.
         let wildcard_input = (module.names.get(NS_INFER)).and_then(|decl| decl.declared_at);
+        let is_covered = |decl: &Decl| match &decl.kind {
+            DeclKind::Column(target_id) => {
+                wildcard_input.is_some()
+                    && (decl.declared_at == wildcard_input || Some(*target_id) == wildcard_input)
+            }
+            _ => false,
+        };
 
+        let mut fields = Vec::new();
         for (name, decl) in module.names.iter().sorted_by_key(|(_, d)| d.order) {
             // a column nested here only to shadow the relation's name is not
             // part of the relation's own wildcard expansion
-            if name == NS_SHADOWING_COL {
+            if name == NS_SHADOWING_COL || is_covered(decl) {
                 continue;
             }
-            res.push(match &decl.kind {
-                DeclKind::Infer(_) if name == NS_INFER => pl::Expr {
-                    id: Some(id.gen()),
-                    target_id: decl.declared_at,
-                    flatten: true,
-                    ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
-                    ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
-                },
-                DeclKind::Column(target_id)
-                    if wildcard_input.is_some()
-                        && (decl.declared_at == wildcard_input
-                            || Some(*target_id) == wildcard_input) =>
-                {
-                    continue
-                }
-                DeclKind::Module(submodule) => {
-                    let prefix = [prefix.to_vec(), vec![name]].concat();
-                    let sub_fields = Self::construct_tuple_from_module(id, &prefix, submodule);
-                    pl::Expr {
+            let path = [prefix.to_vec(), vec![name]].concat();
+            match &decl.kind {
+                DeclKind::Infer(_) if name == NS_INFER => {
+                    let field = pl::Expr {
                         id: Some(id.gen()),
-                        alias: Some(name.clone()),
-                        ..pl::Expr::new(pl::ExprKind::Tuple(sub_fields))
-                    }
+                        target_id: decl.declared_at,
+                        flatten: true,
+                        ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
+                        ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
+                    };
+                    // It takes the position of the first column that it covers.
+                    // Those that have been inferred since have no position.
+                    let covered = module.names.values().filter(|d| is_covered(d));
+                    let order = (covered.map(|d| d.order))
+                        .filter(|order| *order > 0)
+                        .fold(decl.order, usize::min);
+                    fields.push((order, None, field));
                 }
-                DeclKind::Column(target_id) => pl::Expr {
-                    id: Some(id.gen()),
-                    target_id: Some(*target_id),
-                    // alias: Some(name.clone()),
-                    ..pl::Expr::new(pl::Ident::from_path([prefix.to_vec(), vec![name]].concat()))
-                },
+                DeclKind::Module(submodule) => fields.extend(
+                    Self::ordered_module_columns(id, &path, submodule)
+                        .into_iter()
+                        .map(|(order, field)| (order, Some(name), field)),
+                ),
+                DeclKind::Column(target_id) => {
+                    let field = pl::Expr {
+                        id: Some(id.gen()),
+                        target_id: Some(*target_id),
+                        ..pl::Expr::new(pl::Ident::from_path(path))
+                    };
+                    fields.push((decl.order, None, field));
+                }
                 _ => continue,
-            });
+            }
+        }
+        fields.sort_by_key(|(order, _, _)| *order);
+
+        // nest each run of an input's columns in a tuple named after the input
+        let mut res = Vec::new();
+        for (input, run) in &fields.into_iter().chunk_by(|(_, input, _)| *input) {
+            let mut run = run.map(|(order, _, field)| (order, field)).peekable();
+            let Some(input) = input else {
+                res.extend(run);
+                continue;
+            };
+            let order = run.peek().expect("a chunk is never empty").0;
+            let tuple = pl::Expr {
+                id: Some(id.gen()),
+                alias: Some(input.clone()),
+                ..pl::Expr::new(pl::ExprKind::Tuple(run.map(|(_, field)| field).collect()))
+            };
+            res.push((order, tuple));
         }
         res
     }
