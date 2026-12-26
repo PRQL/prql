@@ -320,6 +320,7 @@ impl Lowerer {
                 let cids = last_transform.as_select().unwrap().clone();
 
                 log::debug!("lowering inline table, columns = {:?}", relation.columns);
+                let columns = relation.columns.clone();
                 self.table_buffer.push(TableDecl {
                     id: tid,
                     name: None,
@@ -329,6 +330,13 @@ impl Lowerer {
                 // return an instance of this new table
                 let table_ref = self.create_a_table_instance(id, None, tid);
 
+                // the instance has a single column for all that share a name
+                let mut seen = HashSet::new();
+                let cids = zip(cids, columns)
+                    .filter(|(_, col)| {
+                        *col == RelationColumn::Single(None) || seen.insert(col.clone())
+                    })
+                    .map(|(cid, _)| cid);
                 let redirects = zip(cids, table_ref.columns.iter().map(|(_, c)| *c)).collect();
                 self.redirect_mappings(redirects);
 

@@ -2030,4 +2030,32 @@ mod tests {
           sales
         ");
     }
+
+    #[test]
+    fn test_named_pipeline_that_replaces_a_column() {
+        // `x` has a `c` of its own and that of `sales`, but `x.p` is still found
+        assert_snapshot!(crate::tests::compile(r###"
+        from t
+        join x = (from sales | derive {c = c * 3, p = d * 2}) (==id)
+        group x.id (aggregate {m = max x.p})
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            c * 3 AS c,
+            d * 2 AS p
+          FROM
+            sales
+        )
+        SELECT
+          table_0.id,
+          MAX(table_0.p) AS m
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.id
+        GROUP BY
+          table_0.id
+        ");
+    }
 }
