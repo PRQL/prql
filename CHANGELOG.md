@@ -437,6 +437,9 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
+- A string literal that ends in a backslash, such as `'C:\\'`, no longer adds
+  spaces inside the next literal. SQL that contains a backslash before a quote
+  is now returned unformatted. (@max-sixty, #6720)
 
 **Documentation**:
 
