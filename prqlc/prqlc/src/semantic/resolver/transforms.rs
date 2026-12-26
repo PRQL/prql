@@ -1224,7 +1224,8 @@ impl Lineage {
     }
 
     /// Renames the input whose wildcard is in this frame, if the frame contains
-    /// nothing but that wildcard and columns computed under the input's name.
+    /// nothing but that wildcard and columns under the same name that are computed or come
+    /// from another input.
     fn rename_sole_input(&mut self, alias: &str) {
         let Ok(input_id) = (self.columns.iter())
             .filter_map(|c| c.as_all().map(|(input_id, _)| *input_id))
@@ -1239,7 +1240,7 @@ impl Lineage {
                 name, target_id, ..
             } => {
                 name.as_ref().and_then(|n| n.path.first()) == Some(&input.name)
-                    && self.input_of_column(*target_id).is_none()
+                    && self.input_of_column(*target_id) != Some(input_id)
             }
         };
         if !self.columns.iter().all(is_of_input) {
@@ -1840,6 +1841,148 @@ mod tests {
         ");
     }
 
+    /// The columns of a relation that is expanded keep the order of the frame.
+    #[test]
+    fn test_listed_column_before_wildcard() {
+        // the wildcard doesn't repeat `n`
+        assert_snapshot!(crate::tests::compile(r###"
+        let l = (
+          x = (from t | derive {n = c + 1})
+          select {n, this.*}
+        )
+        from l
+        filter n > 1
+        "###).unwrap(), @"
+        WITH
+        l AS (
+          SELECT
+            c + 1 AS n,
+            *
+          FROM
+            t
+        )
+        SELECT
+          *
+        FROM
+          l
+        WHERE
+          n > 1
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        from t
+        join x = (from u | derive {p = d * 2}) (==id)
+        select {x.p, x.*}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            d * 2 AS p
+          FROM
+            u
+        )
+        SELECT
+          table_0.*
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.id
+        ");
+    }
+
+    #[test]
+    fn test_listed_column_after_wildcard() {
+        assert_snapshot!(crate::tests::compile(r###"
+        let l = (
+          x = (from t | derive {n = a})
+          select {this.*, n}
+        )
+        from l
+        filter n > 10
+        "###).unwrap(), @"
+        WITH
+        l AS (
+          SELECT
+            *,
+            a AS n
+          FROM
+            t
+        )
+        SELECT
+          *
+        FROM
+          l
+        WHERE
+          n > 10
+        ");
+    }
+
+    #[test]
+    fn test_named_pipeline_renamed_beside_join() {
+        // `d` comes from another input, but goes by the new name as well
+        assert_snapshot!(crate::tests::compile(r###"
+        x = (from t | join u (==id) | select {t.*, u.d})
+        select {y = this}
+        select {y.id, y.d}
+        "###).unwrap(), @"
+        SELECT
+          t.id,
+          u.d
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
+
+    #[test]
+    fn test_named_pipeline_keeps_order() {
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        x = (from sales | select {p = a * 2, q = 3, this.*})
+        join details (==id)
+        select !{details.id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a * 2 AS p,
+            3 AS q,
+            *
+          FROM
+            sales
+        )
+        SELECT
+          table_0.*,
+          details.* EXCLUDE (id)
+        FROM
+          table_0
+          INNER JOIN details ON table_0.id = details.id
+        ");
+
+        // `id` is one of the columns that the wildcard covers
+        assert_snapshot!(crate::tests::compile(r###"
+        prql target:sql.duckdb
+        x = (from sales | derive {p = a * 2} | group {id} (take 1))
+        join details (==id)
+        select !{details.id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT DISTINCT
+            ON (id) *,
+            a * 2 AS p
+          FROM
+            sales
+        )
+        SELECT
+          table_0.*,
+          details.* EXCLUDE (id)
+        FROM
+          table_0
+          INNER JOIN details ON table_0.id = details.id
+        ");
+    }
+
     /// Only a tuple that holds the relation's wildcard renames the relation.
     #[test]
     fn test_named_tuple_keeps_relation_name() {
@@ -1885,6 +2028,34 @@ mod tests {
           5 AS a
         FROM
           sales
+        ");
+    }
+
+    #[test]
+    fn test_named_pipeline_that_replaces_a_column() {
+        // `x` has a `c` of its own and that of `sales`, but `x.p` is still found
+        assert_snapshot!(crate::tests::compile(r###"
+        from t
+        join x = (from sales | derive {c = c * 3, p = d * 2}) (==id)
+        group x.id (aggregate {m = max x.p})
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            c * 3 AS c,
+            d * 2 AS p
+          FROM
+            sales
+        )
+        SELECT
+          table_0.id,
+          MAX(table_0.p) AS m
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.id
+        GROUP BY
+          table_0.id
         ");
     }
 }
