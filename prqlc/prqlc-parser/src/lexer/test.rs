@@ -314,7 +314,7 @@ fn interpolated_strings() {
     assert_debug_snapshot!(test_interpolation_tokens(r#"s"Hello {name}""#), @r#"
     Tokens(
         [
-            0..15: Interpolation('s', "Hello {name}"),
+            0..15: Interpolation('s', "Hello {name}", []),
         ],
     )
     "#);
@@ -323,7 +323,7 @@ fn interpolated_strings() {
     assert_debug_snapshot!(test_interpolation_tokens(r#"s"""SELECT * FROM table WHERE id = {id}""" "#), @r#"
     Tokens(
         [
-            0..42: Interpolation('s', "SELECT * FROM table WHERE id = {id}"),
+            0..42: Interpolation('s', "SELECT * FROM table WHERE id = {id}", [(0, 2)]),
         ],
     )
     "#);
@@ -332,7 +332,7 @@ fn interpolated_strings() {
     assert_debug_snapshot!(test_interpolation_tokens(r#"s"SELECT \"col1 foo\"""#), @r#"
     Tokens(
         [
-            0..22: Interpolation('s', "SELECT \"col1 foo\""),
+            0..22: Interpolation('s', "SELECT \"col1 foo\"", [(8, 1), (17, 1)]),
         ],
     )
     "#);

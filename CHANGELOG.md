@@ -437,6 +437,9 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
+- Error labels inside an f-string or s-string point at the right column when an
+  escape sequence or triple quotes come before the `{expr}`. They previously
+  landed too far left. (@max-sixty, #6719)
 
 **Documentation**:
 
@@ -562,6 +565,9 @@
 
 **Integrations**:
 
+- _Breaking_: In the Rust crates, the token `TokenKind::Interpolation` holds its
+  content as a `Box<str>` rather than a `String`, and has a third field, which
+  maps the content back to the source. (@max-sixty, #6719)
 - The lezer grammar in `grammars/prql-lezer/` now parses the exponent forms the
   compiler accepts: an uppercase `E`, and a sign on a decimal's exponent.
   `1.5e-3` previously parsed as `1.5` minus an identifier `e`, and `1E5` as `1`
