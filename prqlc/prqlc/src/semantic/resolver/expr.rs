@@ -261,16 +261,19 @@ impl pl::PlFold for Resolver<'_> {
 
                 // flatten
                 let mut fields: Vec<pl::Expr> = Vec::with_capacity(exprs.len());
+                let mut in_wildcard: Vec<pl::Expr> = Vec::new();
                 for expr in exprs {
                     match expr.kind {
                         pl::ExprKind::Tuple(mut items) if expr.flatten => {
                             // A wildcard of unknown columns can't be told apart from the
-                            // columns listed ahead of it, so don't repeat those.
+                            // columns listed beside it, so don't repeat those.
                             if items.iter().any(is_unknown_columns) {
                                 items.retain(|i| !fields.iter().any(|f| is_same_column(f, i)));
+                                in_wildcard.extend(items.iter().cloned());
                             }
                             fields.extend(items);
                         }
+                        _ if in_wildcard.iter().any(|i| is_same_column(i, &expr)) => {}
                         _ => fields.push(expr),
                     }
                 }

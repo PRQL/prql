@@ -1891,6 +1891,33 @@ mod tests {
     }
 
     #[test]
+    fn test_listed_column_after_wildcard() {
+        assert_snapshot!(crate::tests::compile(r###"
+        let l = (
+          x = (from t | derive {n = a})
+          select {this.*, n}
+        )
+        from l
+        filter n > 10
+        "###).unwrap(), @"
+        WITH
+        l AS (
+          SELECT
+            *,
+            a AS n
+          FROM
+            t
+        )
+        SELECT
+          *
+        FROM
+          l
+        WHERE
+          n > 10
+        ");
+    }
+
+    #[test]
     fn test_named_pipeline_renamed_beside_join() {
         // `d` comes from another input, but goes by the new name as well
         assert_snapshot!(crate::tests::compile(r###"
