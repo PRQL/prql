@@ -4,6 +4,13 @@
 
 **Language**:
 
+- Match a relation literal's later rows to the first row's columns by name
+  rather than position. `from [{a=1, b=2}, {b=3, a=4}]` previously read the
+  second row as `a=3, b=4`; a row with missing or extra fields is now a compile
+  error instead of wrong data or invalid SQL. This is a small breaking change —
+  a later row that is partly named, such as `{3, b=4}`, or named differently
+  from the first row, such as `{c=3, d=4}`, was previously matched by position
+  and now fails to compile. (@prql-bot, #6598)
 - Report duplicate `import` definitions as an error rather than silently keeping
   the last one. `import a.b` followed by `import c.b` now reports
   `duplicate declarations of b`, matching `let` and `type`; use `import d = c.b`
