@@ -136,6 +136,9 @@
 - A `group` whose only step is `sort`, such as `group a (sort b)`, no longer
   raises an internal compiler error when another transform follows it or when
   its input is itself a transform. (@prql-bot, #6586)
+- `append`, `remove` and `intersect` keep the columns of both relations when a
+  later step selects, reorders or sorts them. The columns of only one could
+  change, which gave an error or values in the wrong column. (@max-sixty, #6731)
 - A literal passed as a transform's input, such as `5 | select a` or
   `from t | derive x 5`, reports `expected a table or query` at the literal. It
   previously gave an internal compiler error with no location. (@prql-bot,
