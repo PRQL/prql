@@ -34,10 +34,12 @@ pub enum TokenKind {
         bind_right: bool,
     },
     /// An s-string or f-string: its prefix, its content with escapes decoded, and
-    /// how to map that content back to the source.
-    // `SourceShifts` only serves error labels, so it isn't part of the
-    // serialized token; a deserialized one has an empty value.
-    Interpolation(char, String, #[serde(skip)] SourceShifts),
+    /// how to map that content back to the source. In the last, `(index, extra)`
+    /// says that the source has `extra` more chars than the content, just before
+    /// the content's char at `index`, for an escape or for more than one opening
+    /// quote. It only serves error labels, so it isn't serialized. Both are boxed
+    /// to keep tokens small.
+    Interpolation(char, Box<str>, #[serde(skip)] Box<[(usize, usize)]>),
 
     /// single-char control tokens
     Control(char),
@@ -77,31 +79,6 @@ pub enum TokenKind {
     /// A token we manually insert at the start of the input, which later stages
     /// can treat as a newline.
     Start,
-}
-
-/// Maps chars of an interpolated string's decoded content to the source, which
-/// is longer where it has an escape sequence or more than one opening quote.
-///
-/// Each `(index, extra)` says that the source has `extra` more chars than the
-/// content does, somewhere before the content's char at `index`. It's empty for
-/// a string with one opening quote and no escapes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SourceShifts(pub Vec<(usize, usize)>);
-
-impl SourceShifts {
-    /// The offset, in chars from the start of the token, of the content's char
-    /// at `index`.
-    pub fn source_offset(&self, index: usize) -> usize {
-        // The prefix and one opening quote
-        let base = 2;
-        let extra: usize = self
-            .0
-            .iter()
-            .take_while(|(at, _)| *at <= index)
-            .map(|(_, extra)| extra)
-            .sum();
-        base + index + extra
-    }
 }
 
 #[derive(

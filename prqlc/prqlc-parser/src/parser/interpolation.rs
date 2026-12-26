@@ -2,35 +2,36 @@ use chumsky::input::{SliceInput, ValueInput};
 use chumsky::prelude::*;
 
 use crate::error::{Error, WithErrorInfo};
-use crate::lexer::lr::SourceShifts;
 use crate::parser::pr::*;
 use crate::span::Span;
 
-/// Parses the content of an interpolated string, whose token is at `token_span`
+/// Parses interpolated strings. `shifts` are those of `TokenKind::Interpolation`.
 pub(crate) fn parse(
-    string: String,
-    token_span: Span,
-    shifts: &SourceShifts,
+    string: &str,
+    span_base: Span,
+    shifts: &[(usize, usize)],
 ) -> Result<Vec<InterpolateItem>, Vec<Error>> {
-    let res = interpolated_parser().parse(string.as_str());
+    let res = interpolated_parser().parse(string);
 
     let (output, errors) = res.into_output_errors();
 
-    // chumsky's spans are byte offsets into the decoded content, but the rest of
-    // the compiler counts chars in the source.
-    let to_source = |byte_idx: usize| {
-        token_span.start + shifts.source_offset(string[..byte_idx].chars().count())
+    // chumsky's spans over `&str` are byte offsets, but `span_base` and the
+    // rest of the compiler count chars of the source.
+    let to_char = |byte_idx: usize| {
+        let index = string[..byte_idx].chars().count();
+        let shifts = shifts.iter().take_while(|(at, _)| *at <= index);
+        index + shifts.map(|(_, extra)| extra).sum::<usize>()
     };
 
     if !errors.is_empty() {
         return Err(errors
             .into_iter()
             .map(|e| {
-                // Adjust span to be relative to the source
+                // Adjust span to be relative to span_base
                 let span = Span {
-                    start: to_source(e.span().start),
-                    end: to_source(e.span().end),
-                    source_id: token_span.source_id,
+                    start: span_base.start + to_char(e.span().start),
+                    end: span_base.start + to_char(e.span().end),
+                    source_id: span_base.source_id,
                 };
 
                 // Convert Rich error to our Error format
@@ -79,7 +80,7 @@ pub(crate) fn parse(
             .collect());
     }
 
-    // Adjust spans in the output to be relative to the source
+    // Adjust spans in the output to be relative to span_base
     let adjusted_output = output
         .unwrap_or_default()
         .into_iter()
@@ -87,9 +88,9 @@ pub(crate) fn parse(
             InterpolateItem::Expr { expr, format } => {
                 let adjusted_expr = Box::new(Expr {
                     span: expr.span.map(|s| Span {
-                        start: to_source(s.start),
-                        end: to_source(s.end),
-                        source_id: token_span.source_id,
+                        start: span_base.start + to_char(s.start),
+                        end: span_base.start + to_char(s.end),
+                        source_id: span_base.source_id,
                     }),
                     ..(*expr)
                 });
@@ -177,10 +178,10 @@ where
 #[test]
 fn parse_interpolate() {
     use insta::assert_debug_snapshot;
-    let token_span = Span::new(0, 0..0);
+    let span_base = Span::new(0, 0..0);
 
     assert_debug_snapshot!(
-        parse("concat({a})".to_string(), token_span, &SourceShifts::default()).unwrap(),
+        parse("concat({a})", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -194,7 +195,7 @@ fn parse_interpolate() {
                     ],
                 ),
                 span: Some(
-                    0:10-11,
+                    0:8-9,
                 ),
                 alias: None,
                 doc_comment: None,
@@ -208,7 +209,7 @@ fn parse_interpolate() {
     "#);
 
     assert_debug_snapshot!(
-        parse("print('{{hello}}')".to_string(), token_span, &SourceShifts::default()).unwrap(),
+        parse("print('{{hello}}')", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -218,7 +219,7 @@ fn parse_interpolate() {
     "#);
 
     assert_debug_snapshot!(
-        parse("concat('{{', a, '}}')".to_string(), token_span, &SourceShifts::default()).unwrap(),
+        parse("concat('{{', a, '}}')", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -228,7 +229,7 @@ fn parse_interpolate() {
     "#);
 
     assert_debug_snapshot!(
-        parse("concat('{{', {a}, '}}')".to_string(), token_span, &SourceShifts::default()).unwrap(),
+        parse("concat('{{', {a}, '}}')", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -242,7 +243,7 @@ fn parse_interpolate() {
                     ],
                 ),
                 span: Some(
-                    0:16-17,
+                    0:14-15,
                 ),
                 alias: None,
                 doc_comment: None,

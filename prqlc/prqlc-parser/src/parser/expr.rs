@@ -215,12 +215,12 @@ where
     I: Input<'a, Token = lr::Token, Span = Span> + BorrowInput<'a>,
 {
     select_ref! {
-        lr::Token { kind: TokenKind::Interpolation('s', string, shifts), .. } => (ExprKind::SString as fn(_) -> _, string.clone(), shifts.clone()),
-        lr::Token { kind: TokenKind::Interpolation('f', string, shifts), .. } => (ExprKind::FString as fn(_) -> _, string.clone(), shifts.clone()),
+        lr::Token { kind: TokenKind::Interpolation('s', string, shifts), .. } => (ExprKind::SString as fn(_) -> _, string, shifts),
+        lr::Token { kind: TokenKind::Interpolation('f', string, shifts), .. } => (ExprKind::FString as fn(_) -> _, string, shifts),
     }
     .validate(|(finish, string, shifts), extra, emit| {
         let span = extra.span();
-        match interpolation::parse(string, span, &shifts) {
+        match interpolation::parse(string, span + 2, shifts) {
             Ok(items) => finish(items),
             Err(errors) => {
                 for err in errors {

@@ -4,7 +4,7 @@ use chumsky::extra;
 use chumsky::prelude::*;
 use chumsky::Parser;
 
-use self::lr::{Literal, SourceShifts, Token, TokenKind, Tokens, ValueAndUnit};
+use self::lr::{Literal, Token, TokenKind, Tokens, ValueAndUnit};
 use crate::error::{Error, ErrorSource, Reason, WithErrorInfo};
 
 pub mod lr;
@@ -264,7 +264,7 @@ fn interpolation<'a>() -> impl Parser<'a, ParserInput<'a>, TokenKind, ParserErro
     // custom parsers.
     one_of("sf")
         .then(quoted_string_with_shifts(true))
-        .map(|(c, (s, shifts))| TokenKind::Interpolation(c, s, shifts))
+        .map(|(c, (s, shifts))| TokenKind::Interpolation(c, s.into(), shifts.into()))
 }
 
 fn whitespace<'a>() -> impl Parser<'a, ParserInput<'a>, (), ParserError<'a>> {
@@ -677,7 +677,7 @@ pub fn quoted_string<'a>(
 
 fn quoted_string_with_shifts<'a>(
     escaped: bool,
-) -> impl Parser<'a, ParserInput<'a>, (String, SourceShifts), ParserError<'a>> {
+) -> impl Parser<'a, ParserInput<'a>, (String, Vec<(usize, usize)>), ParserError<'a>> {
     choice((
         multi_quoted_string(&'"', escaped),
         multi_quoted_string(&'\'', escaped),
@@ -774,7 +774,7 @@ fn parse_escape_sequence<'a>(
 fn multi_quoted_string<'a>(
     quote: &char,
     escaping: bool,
-) -> impl Parser<'a, ParserInput<'a>, (Vec<char>, SourceShifts), ParserError<'a>> {
+) -> impl Parser<'a, ParserInput<'a>, (Vec<char>, Vec<(usize, usize)>), ParserError<'a>> {
     let quote_char = *quote;
 
     custom(move |input| {
@@ -798,7 +798,7 @@ fn multi_quoted_string<'a>(
 
         // Even number of quotes -> empty string
         if open_count % 2 == 0 {
-            return Ok((vec![], SourceShifts::default()));
+            return Ok((vec![], vec![]));
         }
 
         // Odd number of quotes -> parse content until we find the closing delimiter
@@ -826,7 +826,7 @@ fn multi_quoted_string<'a>(
 
             // If we matched the full delimiter, we're done
             if close_count == open_count {
-                return Ok((result, SourceShifts(shifts)));
+                return Ok((result, shifts));
             }
 
             // Not the delimiter - rewind and consume one content character

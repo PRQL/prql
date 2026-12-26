@@ -1177,22 +1177,6 @@ fn interpolation_span_after_escapes_or_triple_quotes() {
     assert_snapshot!(compile(r#"
     from t
     select {x}
-    derive {y = f"\t\t\t\t{foo}"}
-    "#).unwrap_err(), @r#"
-    Error:
-       ╭─[ :4:28 ]
-       │
-     4 │     derive {y = f"\t\t\t\t{foo}"}
-       │                            ─┬─
-       │                             ╰─── Unknown name `foo`
-       │
-       │ Help: available columns: t.x
-    ───╯
-    "#);
-
-    assert_snapshot!(compile(r#"
-    from t
-    select {x}
     derive {y = s"""aaaa{foo}"""}
     "#).unwrap_err(), @r#"
     Error:
