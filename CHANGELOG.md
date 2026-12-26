@@ -186,6 +186,9 @@
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the
   out-of-scope `u.x`. (@prql-bot, #6527)
+- A new column keeps the name it takes from a selected one, as in
+  `select a | derive a = a * 2`. With a `sort` or a later `filter`, it was
+  dropped or returned as `_expr_0`. (@max-sixty, #6736)
 - Joining a pipeline that selects an unnamed expression no longer panics when
   the joined columns are selected implicitly, as in
   `from t | join (from u | select {a + 1, x}) (==x)`; the expression is now

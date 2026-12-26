@@ -199,9 +199,18 @@ impl AnchorContext {
 
         assert_eq!(output_cids.len(), output_cols.len());
 
+        // A column that comes with a `*` can't be renamed. One beside a join mostly
+        // doesn't have to be, as it's qualified.
+        let can_rename = !output_cols.contains(&RelationColumn::Wildcard)
+            && !(pipeline.iter()).any(|t| matches!(t, SqlTransform::Join { .. }));
+
         for (cid, col) in zip(output_cids.iter(), output_cols) {
             if let RelationColumn::Single(Some(name)) = col {
                 self.column_names.insert(*cid, name);
+            } else if can_rename && self.column_decls[cid].is_relation_column() {
+                // A later column has taken this one's name, as in
+                // `select a | derive a = a * 2`, so it needs another.
+                (self.column_names.entry(*cid)).or_insert_with(|| self.col_name.gen());
             }
         }
     }
@@ -357,5 +366,53 @@ impl RqFold for QueryLoader {
             }
         }
         Ok(table_ref)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    #[test]
+    fn test_new_column_keeps_name_of_existing() {
+        // The new column was dropped as a duplicate of the old one
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        select a
+        sort a
+        derive a = a * 2
+        "#).unwrap(), @"
+        SELECT
+          a AS _expr_0,
+          a * 2 AS a
+        FROM
+          sales
+        ORDER BY
+          _expr_0
+        ");
+
+        // The new column got the generated name
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        select a
+        derive a = a * 2
+        filter a > 12
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a AS _expr_0,
+            a * 2 AS a
+          FROM
+            sales
+        )
+        SELECT
+          _expr_0,
+          a
+        FROM
+          table_0
+        WHERE
+          a > 12
+        ");
     }
 }
