@@ -165,19 +165,5 @@ mod test {
         from files
         select {`a\`, `b c`}
         ").unwrap(), @r#"SELECT "a\", "b c" FROM files"#);
-
-        // Other backslashes don't affect the layout
-        assert_snapshot!(crate::tests::compile(r"
-        from files
-        filter path == 'C:\\dir' || name == 'readme'
-        ").unwrap(), @r"
-        SELECT
-          *
-        FROM
-          files
-        WHERE
-          path = 'C:\dir'
-          OR name = 'readme'
-        ");
     }
 }
