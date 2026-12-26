@@ -598,7 +598,9 @@ impl Lowerer {
             }
         };
 
-        let input_lineage = transform_call.input.lineage.clone();
+        let append_input = (transform_call.kind.is_append())
+            .then(|| transform_call.input.lineage.clone())
+            .flatten();
 
         // lower input table
         self.lower_pipeline(*transform_call.input, closure_param)?;
@@ -676,7 +678,7 @@ impl Lowerer {
                 // Columns are matched by position, so select all those of the top
                 // relation, whatever the following transforms need.
                 let mut top = std::mem::take(&mut self.pipeline);
-                let columns = self.push_select(input_lineage, &mut top)?;
+                let columns = self.push_select(append_input, &mut top)?;
                 separate_repeated_columns(&mut top, &columns, &mut self.cid);
                 self.pipeline = top;
 
