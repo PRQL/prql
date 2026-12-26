@@ -13,6 +13,7 @@ use crate::ir::rq::{
     fold_table, CId, Compute, Relation, RelationColumn, RelationKind, RelationalQuery, RqFold, TId,
     TableDecl, TableRef, Transform,
 };
+use crate::sql::pq::positional_mapping::PositionalMapper;
 use crate::utils::{IdGenerator, NameGenerator};
 use crate::{ir::pl::TableExternRef::LocalTable, Result};
 
@@ -27,8 +28,7 @@ pub struct AnchorContext {
 
     pub relation_instances: HashMap<RIId, RelationInstance>,
 
-    /// Columns that have to be computed after any preceding `take`.
-    pub computed_after_take: HashSet<CId>,
+    pub positional_mapping: PositionalMapper,
 
     pub col_name: NameGenerator,
     pub table_name: NameGenerator,
