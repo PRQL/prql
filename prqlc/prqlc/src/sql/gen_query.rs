@@ -78,7 +78,7 @@ fn translate_select_pipeline(
     let table_count = count_tables(&pipeline);
     log::debug!("atomic query contains {table_count} tables");
     ctx.push_query();
-    ctx.query.omit_ident_prefix = table_count == 1;
+    ctx.query.omit_ident_prefix = table_count == 1 && !ctx.dialect.aliases_shadow_columns();
     ctx.query.pre_projection = true;
 
     let mut from: Vec<_> = pipeline
@@ -116,7 +116,7 @@ fn translate_select_pipeline(
         .unwrap();
     let selected = projection.clone();
     let projection = translate_wildcards(&ctx.anchor, projection);
-    let mut projection = translate_select_items(projection.0, projection.1, ctx)?;
+    let mut projection = translate_select_items(projection.0, projection.1, table_count == 1, ctx)?;
 
     let order_by = pipeline.pluck(|t| t.into_sort());
     let takes = pipeline.pluck(|t| t.into_take());
@@ -1340,6 +1340,40 @@ mod test {
           s
         ORDER BY
           a
+        ");
+    }
+
+    #[test]
+    fn test_clickhouse_alias_shadows_column() {
+        // a bare `a` in WHERE would be the new column
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.clickhouse
+        from sales
+        filter a > 0
+        select {id, a = 0 - a}
+        "#).unwrap(), @"
+        SELECT
+          sales.id,
+          0 - sales.a AS a
+        FROM
+          sales
+        WHERE
+          sales.a > 0
+        ");
+
+        // the key takes the place of `a`, which isn't kept beside it
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.clickhouse
+        from sales
+        select {id, a, b}
+        group {a = b % 2} (take 1)
+        "#).unwrap(), @"
+        SELECT DISTINCT
+          ON (sales.b % 2) sales.b % 2 AS a,
+          sales.id,
+          sales.b
+        FROM
+          sales
         ");
     }
 }

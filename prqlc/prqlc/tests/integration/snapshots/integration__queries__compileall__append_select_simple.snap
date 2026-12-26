@@ -4,6 +4,38 @@ expression: "from invoices\nselect { invoice_id, billing_country }\nappend (\n  
 input_file: prqlc/prqlc/tests/integration/queries/append_select_simple.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,21 +1,21 @@
+ WITH
+ table_1 AS (
+   SELECT
+-    invoice_id,
+-    billing_country
++    invoices.invoice_id,
++    invoices.billing_country
+   FROM
+     invoices
+   UNION ALL
+   SELECT
+-    invoice_id + 100 AS invoice_id,
+-    billing_country
++    invoices.invoice_id + 100 AS invoice_id,
++    invoices.billing_country
+   FROM
+     invoices
+ )
+ SELECT
+-  invoice_id,
+-  billing_country
++  table_1.invoice_id,
++  table_1.billing_country
+ FROM
+   table_1
+ WHERE
+-  billing_country LIKE CONCAT('I', '%')
++  table_1.billing_country LIKE CONCAT('I', '%')
+
+--- generic
 +++ sqlite
 @@ -11,11 +11,11 @@
      billing_country

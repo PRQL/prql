@@ -120,7 +120,7 @@ pub(super) fn translate_wildcards(ctx: &AnchorContext, cols: Vec<CId>) -> (Vec<C
     (output, excluded)
 }
 
-fn deduplicate_select_items(items: &mut Vec<SelectItem>) {
+fn deduplicate_select_items(items: &mut Vec<SelectItem>, is_single_table: bool) {
     // Dropping all duplicated identifiers
     let mut seen = HashSet::new();
     let mut seen_wildcards = HashSet::new();
@@ -130,8 +130,10 @@ fn deduplicate_select_items(items: &mut Vec<SelectItem>) {
             // in `bar.x`) is never conflated with a same-named column alias.
             // Keying on `value` ignores `quote_style`, so items differing only
             // in quoting dedup together (intended).
-            let key = idents.iter().map(|i| i.value.clone()).collect::<Vec<_>>();
-            seen.insert(key)
+            //
+            // With a single table, the qualifier doesn't tell columns apart.
+            let skip = if is_single_table { idents.len() - 1 } else { 0 };
+            seen.insert(idents[skip..].iter().map(|i| i.value.clone()).collect())
         }
         SelectItem::ExprWithAlias { alias, .. } => seen.insert(vec![alias.value.clone()]),
         // the same wildcard twice repeats all of its columns, e.g. `*, *`
@@ -145,6 +147,7 @@ fn deduplicate_select_items(items: &mut Vec<SelectItem>) {
 pub(super) fn translate_select_items(
     cols: Vec<CId>,
     mut excluded: Excluded,
+    is_single_table: bool,
     ctx: &mut Context,
 ) -> Result<Vec<SelectItem>> {
     let qualify_wildcard = cols.len() > 1 && ctx.dialect.qualify_wildcard_beside_columns();
@@ -193,7 +196,7 @@ pub(super) fn translate_select_items(
         })
         .try_collect()?;
 
-    deduplicate_select_items(&mut res);
+    deduplicate_select_items(&mut res, is_single_table);
 
     if res.is_empty() && !ctx.dialect.supports_zero_columns() {
         // In some cases, no columns will appear in the projection

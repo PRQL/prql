@@ -4,6 +4,38 @@ expression: "# mssql:test\nfrom tracks\nsort milliseconds\nselect display = case
 input_file: prqlc/prqlc/tests/integration/queries/switch.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,22 +1,22 @@
+ WITH
+ table_0 AS (
+   SELECT
+     CASE
+-      WHEN composer IS NOT NULL THEN composer
+-      WHEN genre_id < 17 THEN 'no composer'
++      WHEN tracks.composer IS NOT NULL THEN tracks.composer
++      WHEN tracks.genre_id < 17 THEN 'no composer'
+       ELSE 'unknown composer'
+     END AS display,
+-    milliseconds
++    tracks.milliseconds
+   FROM
+     tracks
+   ORDER BY
+-    milliseconds
++    tracks.milliseconds
+   LIMIT
+     10
+ )
+ SELECT
+-  display
++  table_0.display
+ FROM
+   table_0
+ ORDER BY
+-  milliseconds
++  table_0.milliseconds
+
+--- generic
 +++ mssql
 @@ -3,20 +3,20 @@
    SELECT
