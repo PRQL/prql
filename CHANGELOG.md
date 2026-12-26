@@ -47,6 +47,10 @@
   (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
   columns of one input could move ahead of other columns, in an order that
   varied between compiles. (@prql-bot, #6744)
+- `append` after a `group`, a `select !{...}` or a `join` no longer reports
+  `cannot combine relations with different numbers of columns` when both sides
+  have the same number of columns: the remaining columns of a column exclusion
+  and the columns of a joined relation are now counted. (@prql-bot, #6741)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`

@@ -4,6 +4,7 @@ use std::iter::zip;
 use itertools::Itertools;
 use serde::Deserialize;
 
+use super::expr::ty_of_lineage;
 use super::types::{ty_tuple_kind, type_intersection};
 use super::Resolver;
 use crate::ir::decl::{Decl, DeclKind, Module};
@@ -670,10 +671,23 @@ impl Resolver<'_> {
         let bad_type = |t| Error::new_assert(format!("unexpected type {t:#?}"));
 
         Ok(match transform_call.kind.as_ref() {
-            TransformKind::Select { assigns } => assigns
-                .ty
-                .clone()
-                .map(|x| Ty::new(TyKind::Array(Some(Box::new(x))))),
+            TransformKind::Select { assigns } => {
+                // A column exclusion (`All`) stands for however many columns
+                // are left, which its own type (a single unknown field)
+                // doesn't express, so read the columns off the lineage.
+                let has_exclusion = (assigns.kind.as_tuple())
+                    .is_some_and(|fields| fields.iter().any(|f| f.kind.is_all()));
+                let lineage = has_exclusion
+                    .then(|| transform_call.infer_lineage().ok())
+                    .flatten();
+                match lineage {
+                    Some(lineage) => Some(ty_of_lineage(&lineage)),
+                    None => assigns
+                        .ty
+                        .clone()
+                        .map(|x| Ty::new(TyKind::Array(Some(Box::new(x))))),
+                }
+            }
             TransformKind::Derive { assigns } => {
                 let input = transform_call.input.ty.clone().unwrap();
                 let input = input.into_relation().unwrap();
@@ -739,12 +753,35 @@ impl Resolver<'_> {
                 pipeline.return_ty.map(|x| *x)
             }
             TransformKind::Append(bottom) => {
-                let top = transform_call.input.ty.clone().unwrap();
-                let bottom = bottom.ty.clone().unwrap();
+                let top = flatten_joined(transform_call.input.ty.clone().unwrap());
+                let bottom = flatten_joined(bottom.ty.clone().unwrap());
 
                 Some(type_intersection(top, bottom).with_span(transform_call.input.span)?)
             }
         })
+    }
+}
+
+/// Replaces the single nested field that `join` adds to a relation's type with
+/// the joined relation's own columns, since `append` matches columns by position.
+fn flatten_joined(ty: Ty) -> Ty {
+    fn flatten(fields: Vec<TyTupleField>) -> Vec<TyTupleField> {
+        (fields.into_iter())
+            .flat_map(|field| match field {
+                TyTupleField::Single(
+                    _,
+                    Some(Ty {
+                        kind: TyKind::Tuple(inner),
+                        ..
+                    }),
+                ) => flatten(inner),
+                field => vec![field],
+            })
+            .collect()
+    }
+    match ty.clone().into_relation() {
+        Some(fields) => Ty::relation(flatten(fields)),
+        None => ty,
     }
 }
 
@@ -1505,6 +1542,197 @@ mod tests {
            │
            │ Help: `append` requires both tables to have matching columns
         ───╯
+        ");
+    }
+
+    // A column exclusion — the partition `group` passes its pipeline, or
+    // `select !{...}` — stands for all the remaining columns, so `append`
+    // counts those rather than a single column.
+    #[test]
+    fn test_append_after_column_exclusion() {
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a} | group {a} (take 1) | append (from u | select {a})"
+        )
+        .unwrap(), @"
+        SELECT DISTINCT
+          a
+        FROM
+          t
+        UNION ALL
+        SELECT
+          a
+        FROM
+          u
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a, b, c} | group {a} (take 1) | append (from u | select {a, b, c})"
+        )
+        .unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            a,
+            b,
+            c,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        )
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          table_1
+        WHERE
+          _expr_0 <= 1
+        UNION ALL
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          u
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a, b, c} | select !{a} | append (from u | select {b, c})"
+        )
+        .unwrap(), @"
+        SELECT
+          b,
+          c
+        FROM
+          t
+        UNION ALL
+        SELECT
+          b,
+          c
+        FROM
+          u
+        ");
+        // A joined column that shares a name with a column of the left side
+        // doesn't take that column's type. (Only checks that it compiles: the
+        // column order of `select !{...}` after a `join` isn't deterministic.)
+        crate::tests::compile(
+            r#"
+        from t
+        select {id = 1, x = 2}
+        join b = (from u | select {id = "s", y = 3}) (==id)
+        select !{x}
+        append (from v | select {id = 1, bid = "s", y = 3})
+        "#,
+        )
+        .unwrap();
+        // A `join` adds the joined relation to the type as one nested field,
+        // so `append` counts its columns too, with the join on either side.
+        assert_snapshot!(crate::tests::compile(
+            "from t | select {a, b, c} | group {a} (take 1) | append (from u | select {a} | join (from v | select {a, d}) (==a))"
+        )
+        .unwrap(), @"
+        WITH
+        table_2 AS (
+          SELECT
+            a,
+            b,
+            c,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        ),
+        table_1 AS (
+          SELECT
+            a,
+            d
+          FROM
+            v
+        )
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          table_2
+        WHERE
+          _expr_0 <= 1
+        UNION ALL
+        SELECT
+          u.a,
+          table_1.a,
+          table_1.d
+        FROM
+          u
+          INNER JOIN table_1 ON u.a = table_1.a
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from u | select {a} | join (from v | select {a, d}) (==a) | append (from t | select {a, b, c})"
+        )
+        .unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a,
+            d
+          FROM
+            v
+        )
+        SELECT
+          u.a,
+          table_0.a,
+          table_0.d
+        FROM
+          u
+          INNER JOIN table_0 ON u.a = table_0.a
+        UNION ALL
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          t
+        ");
+        assert_snapshot!(crate::tests::compile(
+            "from u | select {a} | join (from v | select {a, d}) (==a) | append (from t | select {a, b, c} | group {a} (take 1))"
+        )
+        .unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            a,
+            d
+          FROM
+            v
+        ),
+        table_2 AS (
+          SELECT
+            a,
+            b,
+            c,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                a) AS _expr_0
+          FROM
+            t
+        )
+        SELECT
+          u.a,
+          table_0.a,
+          table_0.d
+        FROM
+          u
+          INNER JOIN table_0 ON u.a = table_0.a
+        UNION ALL
+        SELECT
+          a,
+          b,
+          c
+        FROM
+          table_2
+        WHERE
+          _expr_0 <= 1
         ");
     }
 
