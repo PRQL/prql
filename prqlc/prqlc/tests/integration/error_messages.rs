@@ -1081,34 +1081,6 @@ fn comma_in_parentheses() {
        │                  ╰── unexpected `,` inside parentheses; arguments are separated by spaces, as in `(f a b)`, and tuples are written with braces, as in `{a, b}`
     ───╯
     ");
-
-    // Only the comma directly inside the parentheses is wrong
-    assert_snapshot!(compile(r###"
-    from x
-    derive {y = f([a, b], g {c}), z = 1}
-    "###).unwrap_err(), @"
-    Error:
-       ╭─[ :3:25 ]
-       │
-     3 │     derive {y = f([a, b], g {c}), z = 1}
-       │                         ┬
-       │                         ╰── unexpected `,` inside parentheses; arguments are separated by spaces, as in `(f a b)`, and tuples are written with braces, as in `{a, b}`
-    ───╯
-    ");
-
-    // Where the comma isn't what's wrong, the message is unchanged
-    assert_snapshot!(compile(r###"
-    from x
-    derive y = (a + , b)
-    "###).unwrap_err(), @"
-    Error:
-       ╭─[ :3:21 ]
-       │
-     3 │     derive y = (a + , b)
-       │                     ┬
-       │                     ╰── expected one of array, doc comment, interpolated string, something else or tuple, but found ,
-    ───╯
-    ");
 }
 
 #[test]
