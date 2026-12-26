@@ -13,10 +13,11 @@ use super::gen_expr::*;
 use super::gen_projection::*;
 use super::operators::translate_operator;
 use super::pq::ast::{Cte, CteKind, RelationExpr, RelationExprKind, SqlRelation, SqlTransform};
+use super::pq::context::ColumnDecl;
 use super::{Context, Dialect};
 use crate::debug;
 use crate::ir::pl::{JoinSide, Literal};
-use crate::ir::rq::{CId, Expr, ExprKind, RelationLiteral, RelationalQuery};
+use crate::ir::rq::{CId, Expr, ExprKind, RelationColumn, RelationLiteral, RelationalQuery};
 use crate::utils::{BreakUp, Pluck};
 use crate::{Error, Result, WithErrorInfo};
 use prqlc_parser::generic::InterpolateItem;
@@ -113,6 +114,7 @@ fn translate_select_pipeline(
         .into_iter()
         .exactly_one()
         .unwrap();
+    let selected = projection.clone();
     let projection = translate_wildcards(&ctx.anchor, projection);
     let mut projection = translate_select_items(projection.0, projection.1, ctx)?;
 
@@ -192,12 +194,22 @@ fn translate_select_pipeline(
     };
 
     // Use sorting from the frame
+    let omit_ident_prefix = ctx.query.omit_ident_prefix;
     let mut order_by: Vec<sql_ast::OrderByExpr> = order_by
         .last()
         .map(|sorts| {
             sorts
                 .iter()
-                .map(|s| translate_column_sort(s, ctx))
+                .map(|s| {
+                    // a column that isn't selected has no alias to refer to
+                    ctx.query.pre_projection = !selected.contains(&s.column);
+                    let is_shadowed = is_shadowed(s.column, &projection, ctx);
+                    if is_shadowed {
+                        ensure_path_alias(&mut from, ctx);
+                    }
+                    ctx.query.omit_ident_prefix = omit_ident_prefix && !is_shadowed;
+                    translate_column_sort(s, ctx)
+                })
                 .try_collect()
         })
         .transpose()?
@@ -280,6 +292,32 @@ fn translate_select_pipeline(
             ..default_select()
         })))
     })
+}
+
+/// Whether the projection gives the name of this column of a relation to something
+/// else, so that a bare `ORDER BY a` would sort by that instead.
+fn is_shadowed(cid: CId, projection: &[SelectItem], ctx: &Context) -> bool {
+    let ColumnDecl::RelationColumn(_, _, RelationColumn::Single(Some(name))) =
+        &ctx.anchor.column_decls[&cid]
+    else {
+        return false;
+    };
+    projection.iter().any(|item| {
+        matches!(item, SelectItem::ExprWithAlias { alias, .. }
+            if alias.value.eq_ignore_ascii_case(name))
+    })
+}
+
+/// DuckDB names `FROM "dir/a.parquet"` just `a`, so for a column to be qualified with
+/// a path, the path has to be an alias.
+fn ensure_path_alias(from: &mut [TableWithJoins], ctx: &Context) {
+    if let TableFactor::Table { name, alias, .. } = &mut from[0].relation {
+        let ident = name.0.last().and_then(|part| part.as_ident());
+        if let Some(ident) = ident.filter(|i| alias.is_none() && i.value.contains(['.', '/'])) {
+            let explicit = ctx.dialect.table_alias_uses_as();
+            *alias = Some(simple_table_alias(ident.clone(), explicit));
+        }
+    }
 }
 
 fn translate_set_ops_pipeline(
@@ -1032,7 +1070,7 @@ mod test {
         FROM
           table_2
         ORDER BY
-          g
+          a
         ");
     }
 
@@ -1132,6 +1170,176 @@ mod test {
           t
         LIMIT
           3 OFFSET 1
+        ");
+    }
+
+    #[test]
+    fn test_sort_by_column_that_projection_shadows() {
+        // a bare `a` in ORDER BY would be the new column
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        sort a
+        derive a = 0 - a
+        take 1
+        "#).unwrap(), @"
+        SELECT
+          *,
+          0 - a AS a
+        FROM
+          sales
+        ORDER BY
+          sales.a
+        LIMIT
+          1
+        ");
+
+        // DuckDB would call this table just `sales`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.duckdb
+        from `data/sales.parquet`
+        sort a
+        derive a = 0 - a
+        "#).unwrap(), @r#"
+        SELECT
+          *,
+          0 - a AS a
+        FROM
+          "data/sales.parquet" AS "data/sales.parquet"
+        ORDER BY
+          "data/sales.parquet".a
+        "#);
+    }
+
+    #[test]
+    fn test_take_keeps_its_order_before_group() {
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        sort a
+        take 1
+        group id (aggregate (sum b))
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+          ORDER BY
+            a
+          LIMIT
+            1
+        )
+        SELECT
+          id,
+          COALESCE(SUM(b), 0)
+        FROM
+          table_0
+        GROUP BY
+          id
+        ");
+
+        // these can't be a single LIMIT
+        assert_snapshot!(crate::tests::compile(r#"
+        from sales
+        sort a
+        take 5
+        sort c
+        take 2
+        group id (aggregate (sum b))
+        "#).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            b,
+            c
+          FROM
+            sales
+          ORDER BY
+            a
+          LIMIT
+            5
+        ),
+        table_0 AS (
+          SELECT
+            id,
+            b
+          FROM
+            table_1
+          ORDER BY
+            c
+          LIMIT
+            2
+        )
+        SELECT
+          id,
+          COALESCE(SUM(b), 0)
+        FROM
+          table_0
+        GROUP BY
+          id
+        ");
+    }
+
+    #[test]
+    fn test_sort_inherited_from_variable_that_is_joined() {
+        // the order is that of `s`, and `sales` isn't in scope
+        assert_snapshot!(crate::tests::compile(r#"
+        let s = (from sales | sort a | select {id, price = a})
+        from s
+        join old (==id)
+        select {s.id, old.b}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            a AS price,
+            a
+          FROM
+            sales
+        ),
+        s AS (
+          SELECT
+            id,
+            price,
+            a
+          FROM
+            table_0
+        )
+        SELECT
+          s.id,
+          old.b
+        FROM
+          s
+          INNER JOIN old ON s.id = old.id
+        ORDER BY
+          s.a
+        ");
+    }
+
+    #[test]
+    fn test_inherited_sort_column_is_still_selected() {
+        // excluding the column that `s` is sorted by would lose it
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.duckdb
+        let s = (from sales | sort a)
+        from s
+        "#).unwrap(), @"
+        WITH
+        s AS (
+          SELECT
+            *
+          FROM
+            sales
+        )
+        SELECT
+          *
+        FROM
+          s
+        ORDER BY
+          a
         ");
     }
 }

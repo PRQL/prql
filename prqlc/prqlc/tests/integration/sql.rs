@@ -1726,7 +1726,7 @@ fn test_sorts_01() {
     FROM
       table_0
     ORDER BY
-      renamed
+      _expr_0
     ");
 }
 
@@ -1788,7 +1788,7 @@ fn test_sorts_03() {
         a
         LEFT OUTER JOIN b ON a.col = b.col
       ORDER BY
-        a._expr_0
+        a.col
       LIMIT
         5
     )
@@ -4028,7 +4028,7 @@ fn test_prql_to_sql_table() {
       newest_employees
       INNER JOIN average_salaries ON newest_employees.country = average_salaries.country
     ORDER BY
-      employees.tenure
+      newest_employees.tenure
     "
     );
 }
