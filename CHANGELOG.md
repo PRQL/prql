@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- The C bindings report an error when the compiled SQL contains a NUL character
+  (from a `\u{0}` escape), rather than returning an empty string with no error.
+  (@prql-bot, #6750)
 - `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
   the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
   which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
