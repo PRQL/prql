@@ -1,0 +1,184 @@
+---
+source: prqlc/prqlc/tests/integration/queries.rs
+expression: "# mssql:test\nfrom tracks\nsort {+track_id}\ntake 3500..\nselect {track_id, name}\n"
+input_file: prqlc/prqlc/tests/integration/queries/take_unbounded.prql
+---
+frames:
+- - 1:25-41
+  - columns:
+    - !All
+      input_id: 13
+      except: []
+    inputs:
+    - id: 13
+      name: tracks
+      table:
+      - default_db
+      - tracks
+- - 1:42-53
+  - columns:
+    - !All
+      input_id: 13
+      except: []
+    inputs:
+    - id: 13
+      name: tracks
+      table:
+      - default_db
+      - tracks
+- - 1:54-77
+  - columns:
+    - !Single
+      name:
+      - tracks
+      - track_id
+      target_id: 21
+      target_name: null
+    - !Single
+      name:
+      - tracks
+      - name
+      target_id: 22
+      target_name: null
+    inputs:
+    - id: 13
+      name: tracks
+      table:
+      - default_db
+      - tracks
+nodes:
+- id: 13
+  kind: Ident
+  span: 1:13-24
+  ident: !Ident
+  - default_db
+  - tracks
+  parent: 16
+- id: 14
+  kind: Ident
+  span: 1:31-40
+  ident: !Ident
+  - this
+  - tracks
+  - track_id
+  targets:
+  - 13
+  parent: 16
+- id: 16
+  kind: 'TransformCall: Sort'
+  span: 1:25-41
+  children:
+  - 13
+  - 14
+  parent: 20
+- id: 17
+  kind: Literal
+  span: 1:47-51
+  alias: start
+  parent: 20
+- id: 20
+  kind: 'TransformCall: Take'
+  span: 1:42-53
+  children:
+  - 16
+  - 17
+  parent: 24
+- id: 21
+  kind: Ident
+  span: 1:62-70
+  ident: !Ident
+  - this
+  - tracks
+  - track_id
+  targets:
+  - 13
+  parent: 23
+- id: 22
+  kind: Ident
+  span: 1:72-76
+  ident: !Ident
+  - this
+  - tracks
+  - name
+  targets:
+  - 13
+  parent: 23
+- id: 23
+  kind: Tuple
+  span: 1:61-77
+  children:
+  - 21
+  - 22
+  parent: 24
+- id: 24
+  kind: 'TransformCall: Select'
+  span: 1:54-77
+  children:
+  - 20
+  - 23
+ast:
+  name: Project
+  stmts:
+  - VarDef:
+      kind: Main
+      name: main
+      value:
+        Pipeline:
+          exprs:
+          - FuncCall:
+              name:
+                Ident:
+                - from
+                span: 1:13-17
+              args:
+              - Ident:
+                - tracks
+                span: 1:18-24
+            span: 1:13-24
+          - FuncCall:
+              name:
+                Ident:
+                - sort
+                span: 1:25-29
+              args:
+              - Tuple:
+                - Unary:
+                    op: Add
+                    expr:
+                      Ident:
+                      - track_id
+                      span: 1:32-40
+                  span: 1:31-40
+                span: 1:30-41
+            span: 1:25-41
+          - FuncCall:
+              name:
+                Ident:
+                - take
+                span: 1:42-46
+              args:
+              - Range:
+                  start:
+                    Literal:
+                      Integer: 3500
+                    span: 1:47-51
+                  end: null
+                span: 1:47-53
+            span: 1:42-53
+          - FuncCall:
+              name:
+                Ident:
+                - select
+                span: 1:54-60
+              args:
+              - Tuple:
+                - Ident:
+                  - track_id
+                  span: 1:62-70
+                - Ident:
+                  - name
+                  span: 1:72-76
+                span: 1:61-77
+            span: 1:54-77
+        span: 1:13-77
+    span: 1:0-77

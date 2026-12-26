@@ -1,0 +1,9 @@
+---
+source: prqlc/prqlc/tests/integration/queries.rs
+expression: "# mssql:test\nfrom tracks\nsort {+track_id}\ntake 3500..\nselect {track_id, name}\n"
+input_file: prqlc/prqlc/tests/integration/queries/take_unbounded.prql
+---
+3500,String Quartet No. 12 in C Minor, D. 703 "Quartettsatz": II. Andante - Allegro assai
+3501,L'orfeo, Act 3, Sinfonia (Orchestra)
+3502,Quintet for Horn, Violin, 2 Violas, and Cello in E Flat Major, K. 407/386c: III. Allegro
+3503,Koyaanisqatsi
