@@ -152,29 +152,25 @@ mod test {
         assert_eq!(sql, "SELECT\n  *\nFROM\n  a\n")
     }
 
-    fn compile_formatted(query: &str) -> String {
-        compile(query, &Options::default().no_signature()).unwrap()
-    }
-
     #[test]
     fn backslash_before_closing_quote() {
         // The literal after the one ending in a backslash keeps its value
-        assert_snapshot!(compile_formatted(r"
+        assert_snapshot!(crate::tests::compile(r"
         from files
         filter path == 'C:\\' || name == 'readme'
-        "), @r"SELECT * FROM files WHERE path = 'C:\' OR name = 'readme'");
+        ").unwrap(), @r"SELECT * FROM files WHERE path = 'C:\' OR name = 'readme'");
 
         // As does a quoted identifier
-        assert_snapshot!(compile_formatted(r"
+        assert_snapshot!(crate::tests::compile(r"
         from files
         select {`a\`, `b c`}
-        "), @r#"SELECT "a\", "b c" FROM files"#);
+        ").unwrap(), @r#"SELECT "a\", "b c" FROM files"#);
 
         // Other backslashes don't affect the layout
-        assert_snapshot!(compile_formatted(r"
+        assert_snapshot!(crate::tests::compile(r"
         from files
         filter path == 'C:\\dir' || name == 'readme'
-        "), @r"
+        ").unwrap(), @r"
         SELECT
           *
         FROM
