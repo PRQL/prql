@@ -9,8 +9,10 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_simple.prql
  WITH
  table_1 AS (
    SELECT
-     invoice_id,
-     billing_country
+-    invoice_id,
+-    billing_country
++    invoices.invoice_id,
++    invoices.billing_country
    FROM
      invoices
    UNION ALL
@@ -23,12 +25,15 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_simple.prql
      invoices
  )
  SELECT
-   invoice_id,
-   billing_country
+-  invoice_id,
+-  billing_country
++  table_1.invoice_id,
++  table_1.billing_country
  FROM
    table_1
  WHERE
-   billing_country LIKE CONCAT('I', '%')
+-  billing_country LIKE CONCAT('I', '%')
++  table_1.billing_country LIKE CONCAT('I', '%')
 
 --- generic
 +++ sqlite

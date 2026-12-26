@@ -31,8 +31,7 @@ pub(in super::super) fn compile_query(
         maybe_dialect.unwrap_or_default()
     };
 
-    let (anchor, main_relation) =
-        AnchorContext::of(query, dialect.handler().column_exclude().is_some());
+    let (anchor, main_relation) = AnchorContext::of(query);
 
     let mut ctx = Context::new(dialect, anchor);
 
@@ -179,6 +178,8 @@ impl PqMapper<RIId, pq::RelationExpr, rq::Transform, ()> for TransformCompiler<'
 }
 
 pub(super) fn compile_relation_instance(riid: RIId, ctx: &mut Context) -> Result<pq::RelationExpr> {
+    ctx.anchor.positional_mapping.activate_mapping(&riid);
+
     let rel_instance = &ctx.anchor.relation_instances[&riid];
     let nb_redirects = rel_instance.cid_redirects.len();
     let table_ref = &rel_instance.table_ref;

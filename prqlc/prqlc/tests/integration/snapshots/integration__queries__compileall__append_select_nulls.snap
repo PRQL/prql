@@ -4,6 +4,37 @@ expression: "from invoices\nselect {an_id = invoice_id, name = null}\ntake 2\nap
 input_file: prqlc/prqlc/tests/integration/queries/append_select_nulls.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,25 +1,25 @@
+ SELECT
+   *
+ FROM
+   (
+     SELECT
+-      invoice_id AS an_id,
++      invoices.invoice_id AS an_id,
+       NULL AS name
+     FROM
+       invoices
+     LIMIT
+       2
+   ) AS table_2
+ UNION ALL
+ SELECT
+   *
+ FROM
+   (
+     SELECT
+       NULL AS an_id,
+-      first_name AS name
++      employees.first_name AS name
+     FROM
+       employees
+     LIMIT
+       2
+   ) AS table_3
+
+--- generic
 +++ postgres
 @@ -1,25 +1,19 @@
 -SELECT

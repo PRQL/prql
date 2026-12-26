@@ -36,6 +36,14 @@
 
 **Fixes**:
 
+- `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
+  the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
+  which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
@@ -76,6 +84,10 @@
 - Window functions after `group {}` keep an earlier `sort`, matching the final
   `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
   (@prql-bot, #6661)
+- A `sort` orders by the column it names, rather than a later column of the same
+  name (`sort a | derive a = 0 - a`). A `take` keeps its order before a `group`,
+  which previously panicked, and the order of a `let` relation no longer refers
+  to a table that isn't in scope after a `join`. (@max-sixty, #6733)
 - Window functions after an `aggregate` no longer order by a column that the
   aggregate removed, which produced invalid SQL. (@prql-bot, #6661)
 - An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that
@@ -140,6 +152,9 @@
 - `date.to_text` on ClickHouse escapes an apostrophe inside a word in the format
   string, such as `"%H o'clock"`. It previously ended the quoted Joda section
   early, so the rest of the word was read as pattern letters. (@prql-bot, #6568)
+- Columns are qualified with their table on the `sql.clickhouse` target, where a
+  bare name refers to an alias of the `SELECT` first: `filter a > 0 | select {a =
+  0 - a}` filtered by the new `a`. (@max-sixty, #6738)
 - `date.to_text` on Postgres, Redshift and MSSQL escapes a `"` or `\` that sits
   next to letters in the format string, such as `"%Y x\"y %d"`. It previously
   closed the quoted section early, producing a wrong date or, on MSSQL, an
@@ -426,12 +441,6 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
-- A derived column that takes the name of one of the table's own, as in
-  `derive {total = total * 0}`, is the one a later step reads. It previously
-  read the original column in DuckDB and SQLite, and was ambiguous in Postgres.
-  (@max-sixty, #6727)
-- On `sql.clickhouse`, a column is qualified when an alias in the same SELECT
-  has its name. (@max-sixty, #6738)
 
 **Documentation**:
 

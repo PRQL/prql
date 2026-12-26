@@ -51,46 +51,19 @@ struct SortingInference<'a> {
 }
 
 impl SortingInference<'_> {
-    /// Folds a relation whose order is not retained by the pipeline that uses it.
-    fn fold_unordered_rel(&mut self, rel: &mut RelationExpr) -> Result<()> {
-        match &mut rel.kind {
-            RelationExprKind::Ref(tid) => {
-                if let Some(cte) = self.ctes_sorting.get(tid) {
-                    let sorting = cte.sorting.clone();
-                    self.declare_sorting_columns(&sorting, &rel.riid);
-                }
-            }
-            RelationExprKind::SubQuery(sub) => {
-                // as with the main relation, its columns must stay as they are
-                let main_relation = std::mem::replace(&mut self.main_relation, true);
-                let is_sorted = matches!(sub, SqlRelation::AtomicPipeline(pipeline)
-                    if pipeline.iter().any(|t| t.is_sort()));
-                *sub = self.fold_sql_relation(sub.clone())?;
-                self.main_relation = main_relation;
-
-                let sorting = std::mem::take(&mut self.last_sorting);
-                if let (true, SqlRelation::AtomicPipeline(pipeline)) = (is_sorted, sub) {
-                    pipeline.push(SqlTransform::Sort(sorting));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Makes sure that each column which a relation is sorted by has a counterpart in the
-    /// instance `riid` of that relation, so the sorting can refer to the instance.
+    /// Declares the columns that a relation is sorted by in the instance `riid` of that
+    /// relation, where they aren't yet, so the sorting can refer to the instance.
     fn declare_sorting_columns(&mut self, sorting: &Sorting, riid: &RIId) {
         let anchor = &mut self.ctx.anchor;
         for ColumnSort { column, .. } in sorting {
-            if anchor.relation_instances[riid]
-                .cid_redirects
-                .contains_key(column)
-            {
+            let name = anchor.ensure_column_name(*column).cloned();
+            let instance = anchor.relation_instances.get_mut(riid).unwrap();
+            if instance.cid_redirects.contains_key(column) {
                 continue;
             }
 
-            let col = RelationColumn::Single(anchor.ensure_column_name(*column).cloned());
-            let known = (anchor.relation_instances[riid].original_cids.iter())
+            let col = RelationColumn::Single(name);
+            let known = (instance.original_cids.iter())
                 .find(|cid| {
                     matches!(&anchor.column_decls[cid],
                         ColumnDecl::RelationColumn(_, _, c) if *c == col)
@@ -100,14 +73,10 @@ impl SortingInference<'_> {
                 let cid = anchor.cid.gen();
                 let decl = ColumnDecl::RelationColumn(*riid, cid, col);
                 anchor.column_decls.insert(cid, decl);
-                anchor.ensure_column_name(cid);
+                instance.original_cids.push(cid);
                 cid
             });
-            let instance = anchor.relation_instances.get_mut(riid).unwrap();
             instance.cid_redirects.insert(*column, cid);
-            if known.is_none() {
-                instance.hidden_cids.push(cid);
-            }
         }
     }
 }
@@ -187,15 +156,6 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
         let mut result = Vec::with_capacity(transforms.len() + 1);
 
         for mut transform in transforms {
-            // the order of these relations isn't used, but the columns are there
-            if let SqlTransform::Join { with: rel, .. }
-            | SqlTransform::Union { bottom: rel, .. }
-            | SqlTransform::Except { bottom: rel, .. }
-            | SqlTransform::Intersect { bottom: rel, .. } = &mut transform
-            {
-                self.fold_unordered_rel(rel)?;
-            }
-
             match transform {
                 SqlTransform::From(mut expr) => {
                     match expr.kind {
@@ -275,19 +235,6 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
                     sorting_from_distinct_on = true;
                     result.push(SqlTransform::Sort(sorting.clone()));
                 }
-
-                // Rows of the bottom relation have only the columns of the SELECT,
-                // so the result cannot be ordered by anything else.
-                _ if transform.is_set_operation() => {
-                    let select = result
-                        .iter()
-                        .find_map(|t| t.as_select())
-                        .expect("a set operation to follow a SELECT");
-                    let visible = (sorting.iter())
-                        .take_while(|s| select.contains(&s.column))
-                        .count();
-                    sorting.truncate(visible);
-                }
                 _ => {}
             }
             result.push(transform)
@@ -303,16 +250,6 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
                 let is_selected = select.contains(&cid);
                 if !is_selected {
                     log::debug!("adding {cid:?} to {select:?}");
-                    let anchor = &mut self.ctx.anchor;
-                    let name = anchor.ensure_column_name(cid).cloned();
-                    let is_taken = select.iter().any(|c| {
-                        let named = anchor.ensure_column_name(*c);
-                        named.is_some() && named == name.as_ref()
-                    });
-                    if is_taken {
-                        let name = anchor.col_name.gen();
-                        anchor.column_names.insert(cid, name);
-                    }
                     select.push(cid);
                 }
             }

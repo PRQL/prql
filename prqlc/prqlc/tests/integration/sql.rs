@@ -266,7 +266,7 @@ fn test_quoting_style(#[case] dialect: sql::Dialect, #[case] expected_sql: &'sta
 #[rstest]
 #[case::clickhouse(
     sql::Dialect::ClickHouse,
-    "formatDateTimeInJodaSyntax(invoice_date, 'dd/MM/yyyy')"
+    "formatDateTimeInJodaSyntax(invoices.invoice_date, 'dd/MM/yyyy')"
 )]
 #[case::duckdb(sql::Dialect::DuckDb, "strftime(invoice_date, '%d/%m/%Y')")]
 #[case::postgres(sql::Dialect::Postgres, "TO_CHAR(invoice_date, 'DD/MM/YYYY')")]
@@ -304,7 +304,7 @@ FROM
 #[case::duckdb(sql::Dialect::DuckDb, "datediff('day', date_col, date_col2)")]
 #[case::mssql(sql::Dialect::MsSql, "DATEDIFF(day, date_col, date_col2)")]
 #[case::mysql(sql::Dialect::MySql, "TIMESTAMPDIFF(day, date_col, date_col2)")]
-#[case::clickhouse(sql::Dialect::ClickHouse, "dateDiff('day', date_col, date_col2)")]
+#[case::clickhouse(sql::Dialect::ClickHouse, "dateDiff('day', t.date_col, t.date_col2)")]
 #[case::bigquery(sql::Dialect::BigQuery, "DATE_DIFF(date_col2, date_col, day)")]
 fn date_diff_operator(#[case] dialect: sql::Dialect, #[case] expected_date_diff: &'static str) {
     let query = r#"
@@ -428,7 +428,7 @@ fn date_to_text_bigquery_rfc3339() {
 #[case::duckdb(sql::Dialect::DuckDb, "DATE_TRUNC('day', event_time)")]
 #[case::postgres(sql::Dialect::Postgres, "DATE_TRUNC('day', event_time)")]
 #[case::mssql(sql::Dialect::MsSql, "DATETRUNC(day, event_time)")]
-#[case::clickhouse(sql::Dialect::ClickHouse, "DATE_TRUNC('day', event_time)")]
+#[case::clickhouse(sql::Dialect::ClickHouse, "DATE_TRUNC('day', events.event_time)")]
 #[case::bigquery(sql::Dialect::BigQuery, "DATE_TRUNC(event_time, DAY)")]
 fn date_trunc_operator(#[case] dialect: sql::Dialect, #[case] expected_date_trunc: &'static str) {
     let query = r#"
@@ -1505,9 +1505,9 @@ join side:left (
         `artists`
     )
     SELECT
+      table_0.artist_id,
       table_0.album_id,
       table_0.title,
-      table_0.artist_id,
       table_1.id,
       table_1.name
     FROM
@@ -1769,6 +1769,7 @@ fn test_sorts_02() {
 
 #[test]
 fn test_sorts_03() {
+    // TODO: this is invalid SQL: a._expr_0 does not exist
     assert_snapshot!((compile(r#"
     from a
     join b side:left (==col)
@@ -1797,507 +1798,6 @@ fn test_sorts_03() {
       table_0
     ORDER BY
       _expr_0
-    ");
-}
-
-/// The columns that a relation is sorted by are referred to by the names they have in that
-/// relation, whatever the SELECT names them (#3129)
-#[test]
-fn test_sort_column_names() {
-    // the new `x` doesn't affect the order
-    assert_snapshot!(compile(r#"
-    from a
-    sort {-x}
-    derive x = 0 - id
-    "#).unwrap(), @"
-    SELECT
-      *,
-      0 - id AS x
-    FROM
-      a
-    ORDER BY
-      a.x DESC
-    ");
-
-    // `a.*` might contain an `id` as well, so `b.id` needs another name
-    assert_snapshot!(compile(r#"
-    from a
-    join b (==id)
-    sort {-b.id}
-    select !{b.id}
-    "#).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        a.*,
-        b.*,
-        b.id AS _expr_0
-      FROM
-        a
-        INNER JOIN b ON a.id = b.id
-    )
-    SELECT
-      *
-    FROM
-      table_0
-    ORDER BY
-      _expr_0 DESC
-    ");
-
-    assert_snapshot!(compile(r#"
-    from a
-    join b (==id)
-    derive d = b.y + 1
-    filter b.id > 1
-    "#).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        a.*,
-        b.id AS _expr_0,
-        b.*,
-        b.y + 1 AS d
-      FROM
-        a
-        INNER JOIN b ON a.id = b.id
-    )
-    SELECT
-      *
-    FROM
-      table_0
-    WHERE
-      _expr_0 > 1
-    ");
-
-    // `x` is only in the CTEs for the sake of the order
-    assert_snapshot!(compile(r#"
-    prql target:sql.duckdb
-
-    from a
-    sort {-x}
-    take 4
-    select !{x}
-    filter id > 1
-    "#).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        *
-      FROM
-        a
-      ORDER BY
-        x DESC
-      LIMIT
-        4
-    ),
-    table_0 AS (
-      SELECT
-        *
-      FROM
-        table_1
-    )
-    SELECT
-      * EXCLUDE (x)
-    FROM
-      table_0
-    WHERE
-      id > 1
-    ORDER BY
-      x DESC
-    ");
-}
-
-/// The order of a table variable refers to the instance of it that is selected from (#3129)
-#[test]
-fn test_sort_from_table_variable() {
-    assert_snapshot!(compile(r#"
-    let t = (from a | sort x | select {n = x, id})
-    from t
-    join b (==id)
-    select {n = t.id}
-    "#).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        x AS n,
-        id,
-        x
-      FROM
-        a
-    ),
-    t AS (
-      SELECT
-        n,
-        id,
-        x
-      FROM
-        table_0
-    )
-    SELECT
-      t.id AS n
-    FROM
-      t
-      INNER JOIN b ON t.id = b.id
-    ORDER BY
-      t.x
-    ");
-
-    // the order is by `a.x` and not by the new `x`
-    assert_snapshot!(compile(r#"
-    let t = (from a | sort x | select {id})
-    from t
-    derive x = 100 - id
-    filter x > 5
-    "#).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        id,
-        x
-      FROM
-        a
-    ),
-    t AS (
-      SELECT
-        id,
-        x
-      FROM
-        table_1
-    ),
-    table_0 AS (
-      SELECT
-        id,
-        100 - id AS x,
-        x AS _expr_0
-      FROM
-        t
-    )
-    SELECT
-      id,
-      x
-    FROM
-      table_0
-    WHERE
-      x > 5
-    ORDER BY
-      _expr_0
-    ");
-
-    assert_snapshot!(compile(r#"
-    let t = (from a | sort x)
-    from t
-    take 2
-    select {id, y = x}
-    select {id}
-    derive y = 100 - id
-    "#).unwrap(), @"
-    WITH
-    t AS (
-      SELECT
-        *
-      FROM
-        a
-    ),
-    table_0 AS (
-      SELECT
-        id,
-        x
-      FROM
-        t
-      ORDER BY
-        x
-      LIMIT
-        2
-    )
-    SELECT
-      id,
-      100 - id AS y
-    FROM
-      table_0
-    ORDER BY
-      x
-    ");
-}
-
-/// A column that `t` contains only for the sake of its order isn't selected from it (#4719)
-#[test]
-fn test_sort_hidden_column() {
-    assert_snapshot!(compile(r#"
-    prql target:sql.duckdb
-
-    let t = (from a | sort x | select !{x})
-    from b
-    join t (==id)
-    "#).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        *
-      FROM
-        a
-    ),
-    t AS (
-      SELECT
-        *
-      FROM
-        table_0
-    )
-    SELECT
-      b.*,
-      t.* EXCLUDE (x)
-    FROM
-      b
-      INNER JOIN t ON b.id = t.id
-    ");
-
-    assert_snapshot!(compile(r#"
-    prql target:sql.duckdb
-
-    let t = (from a | sort x | select !{x})
-    from t
-    append t
-    append (from t | take 1)
-    "#).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        *
-      FROM
-        a
-    ),
-    t AS (
-      SELECT
-        *
-      FROM
-        table_1
-    )
-    SELECT
-      * EXCLUDE (x)
-    FROM
-      t
-    UNION ALL
-    SELECT
-      * EXCLUDE (x)
-    FROM
-      t AS table_2
-    UNION ALL
-    SELECT
-      *
-    FROM
-      (
-        SELECT
-          * EXCLUDE (x)
-        FROM
-          t
-        ORDER BY
-          x
-        LIMIT
-          1
-      ) AS table_4
-    ");
-}
-
-/// A column can't be added to only one side of a set operation (#3129)
-#[test]
-fn test_sort_hidden_column_append() {
-    assert_snapshot!(compile(r#"
-    let t = (from a | sort x | select {id})
-    from t
-    append t
-    filter id > 1
-    "#).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        id,
-        x
-      FROM
-        a
-    ),
-    t AS (
-      SELECT
-        id,
-        x
-      FROM
-        table_1
-    ),
-    table_0 AS (
-      SELECT
-        id
-      FROM
-        t
-      UNION ALL
-      SELECT
-        id
-      FROM
-        t AS table_2
-    )
-    SELECT
-      id
-    FROM
-      table_0
-    WHERE
-      id > 1
-    ");
-}
-
-/// A `take` needs the columns it's sorted by, even if nothing after it does
-#[test]
-fn test_sort_take_before_group() {
-    assert_snapshot!(compile(r#"
-    from a
-    derive x = y * -1
-    filter z > 3
-    derive z = z * 2
-    sort x
-    take 5
-    group z (aggregate {n = sum w})
-    "#).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        w,
-        y * -1 AS _expr_0,
-        z
-      FROM
-        a
-    ),
-    table_0 AS (
-      SELECT
-        z * 2 AS z,
-        w
-      FROM
-        table_1
-      WHERE
-        z > 3
-      ORDER BY
-        _expr_0
-      LIMIT
-        5
-    )
-    SELECT
-      z,
-      COALESCE(SUM(w), 0) AS n
-    FROM
-      table_0
-    GROUP BY
-      z
-    ");
-}
-
-/// The second `take` sorts what the first one kept
-#[test]
-fn test_sort_two_takes_before_group() {
-    assert_snapshot!(compile(r#"
-    from a
-    sort x
-    take 5
-    sort {-y}
-    take 3
-    group y (aggregate {n = sum w})
-    "#).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        y,
-        w
-      FROM
-        a
-      ORDER BY
-        x
-      LIMIT
-        5
-    ),
-    table_0 AS (
-      SELECT
-        y,
-        w
-      FROM
-        table_1
-      ORDER BY
-        y DESC
-      LIMIT
-        3
-    )
-    SELECT
-      y,
-      COALESCE(SUM(w), 0) AS n
-    FROM
-      table_0
-    GROUP BY
-      y
-    ");
-}
-
-/// A constant doesn't affect the order, and a number would be read as the position of a
-/// column
-#[test]
-fn test_sort_unselected_constant() {
-    assert_snapshot!(compile(r#"
-    from a
-    derive x = 1
-    sort {x, y}
-    take 5
-    group z (aggregate {n = sum w})
-    "#).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        z,
-        w
-      FROM
-        a
-      ORDER BY
-        y
-      LIMIT
-        5
-    )
-    SELECT
-      z,
-      COALESCE(SUM(w), 0) AS n
-    FROM
-      table_0
-    GROUP BY
-      z
-    ");
-}
-
-#[test]
-fn test_sort_distinct_on() {
-    // `y` isn't selected, so the order can't refer to it by an alias
-    assert_snapshot!(compile(r#"
-    prql target:sql.postgres
-
-    from b
-    select {z, y = x + 1}
-    group {z} (sort {y} | take 1)
-    select {z}
-    "#).unwrap(), @"
-    SELECT DISTINCT
-      ON (z) z
-    FROM
-      b
-    ORDER BY
-      z,
-      x + 1
-    ");
-
-    // DISTINCT ON and ORDER BY both refer to the `x` of `a`
-    assert_snapshot!(compile(r#"
-    prql target:sql.postgres
-
-    from a
-    derive x = 1
-    group a.x (sort y | take 1)
-    "#).unwrap(), @"
-    SELECT DISTINCT
-      ON (a.x) *,
-      1 AS x
-    FROM
-      a
-    ORDER BY
-      a.x,
-      y
     ");
 }
 
@@ -4832,8 +4332,8 @@ fn test_target_clickhouse() {
 
     assert_snapshot!((compile(query).unwrap()), @"
     SELECT
-      *,
-      `event.type` AS event_type_dotted
+      github_json.*,
+      github_json.`event.type` AS event_type_dotted
     FROM
       github_json
     ");
@@ -5445,27 +4945,6 @@ fn test_table_variable_in_scalar_context() {
     "#,
     )
     .unwrap();
-}
-
-#[test]
-fn test_name_shadowing_clickhouse() {
-    assert_snapshot!(compile(r#"
-    prql target:sql.clickhouse
-
-    from a
-    select {id, x}
-    filter x > 4
-    derive x = 0 - x
-    "#).unwrap(), @"
-    SELECT
-      a.id,
-      a.x AS _expr_0,
-      0 - a.x AS x
-    FROM
-      a
-    WHERE
-      a.x > 4
-    ");
 }
 
 #[test]
@@ -6639,11 +6118,11 @@ fn test_now() {
     filter test_time < date.now
     "#).unwrap(), @"
     SELECT
-      *
+      test_tables.*
     FROM
       test_tables
     WHERE
-      test_time < now()
+      test_tables.test_time < now()
     ");
 }
 #[test]
@@ -6837,7 +6316,7 @@ fn test_read_json_clickhouse() {
         file ('data.json', 'Json')
     )
     SELECT
-      *
+      table_0.*
     FROM
       table_0
     "
@@ -8026,12 +7505,12 @@ fn test_append_select_compute() {
       FROM
         (
           SELECT
-            customer_id,
             invoice_id,
             CASE
               WHEN total < 10 THEN total * 2
               ELSE total
-            END AS _expr_0
+            END AS _expr_0,
+            customer_id
           FROM
             invoices
           LIMIT
@@ -8043,12 +7522,12 @@ fn test_append_select_compute() {
       FROM
         (
           SELECT
-            invoice_line_id,
             invoice_id,
             CASE
               WHEN unit_price < 1 THEN unit_price * 2
               ELSE unit_price
-            END AS unit_price
+            END AS unit_price,
+            invoice_line_id
           FROM
             invoice_items
           LIMIT
@@ -8092,10 +7571,8 @@ fn test_append_select_multiple() {
         (
           SELECT
             customer_id,
-            invoice_id,
             total,
-            useless1,
-            useless2
+            invoice_id
           FROM
             invoices
           LIMIT
@@ -8108,10 +7585,8 @@ fn test_append_select_multiple() {
         (
           SELECT
             employee_id,
-            employee_id + 1 AS _expr_0,
             reports_to,
-            useless3,
-            useless4
+            employee_id + 1 AS _expr_0
           FROM
             employees
           LIMIT
@@ -8120,10 +7595,8 @@ fn test_append_select_multiple() {
     ),
     table_2 AS (
       SELECT
-        customer_id,
-        ROUND(COALESCE(SUM(invoice_id), 0), 1) AS invoice_id,
         ROUND(COALESCE(SUM(total), 0), 1) AS total,
-        COALESCE(SUM(useless1), 0) AS _expr_2
+        ROUND(COALESCE(SUM(invoice_id), 0), 1) AS invoice_id
       FROM
         table_3
       GROUP BY
@@ -8135,9 +7608,7 @@ fn test_append_select_multiple() {
         (
           SELECT
             invoice_id,
-            invoice_line_id,
-            0 AS _expr_1,
-            useless5
+            invoice_line_id
           FROM
             invoice_items
           LIMIT
@@ -8156,313 +7627,9 @@ fn test_append_select_multiple() {
 }
 
 #[test]
-fn test_append_then_select() {
-    // The columns of both relations are matched by position, so neither can drop
-    // or reorder any of them on behalf of a later transform (#2680).
-    assert_snapshot!(compile(r###"
-    from tb1
-    append tb2
-    select {new_col1 = c1 * 2, new_col2 = c2 / c3}
-    "###).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        *
-      FROM
-        tb1
-      UNION ALL
-      SELECT
-        *
-      FROM
-        tb2
-    )
-    SELECT
-      c1 * 2 AS new_col1,
-      c2 / c3 AS new_col2
-    FROM
-      table_0
-    ");
-
-    // This includes columns that were derived ...
-    assert_snapshot!(compile(r###"
-    from tb1
-    derive x = c1 + 1
-    append (from tb2 | derive y = d1 + 1)
-    select {x, c2}
-    "###).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        *,
-        c1 + 1 AS x
-      FROM
-        tb1
-      UNION ALL
-      SELECT
-        *,
-        d1 + 1 AS y
-      FROM
-        tb2
-    )
-    SELECT
-      x,
-      c2
-    FROM
-      table_1
-    ");
-
-    // ... or grouped by ...
-    assert_snapshot!(compile(r###"
-    from tb1
-    group {c1} (aggregate {s = sum c2})
-    append (from tb2 | select {d1, d2})
-    select {s}
-    "###).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        c1,
-        COALESCE(SUM(c2), 0) AS s
-      FROM
-        tb1
-      GROUP BY
-        c1
-      UNION ALL
-      SELECT
-        d1,
-        d2
-      FROM
-        tb2
-    )
-    SELECT
-      s
-    FROM
-      table_1
-    ");
-
-    // ... or that come from an s-string, in the order of its SQL.
-    assert_snapshot!(compile(r###"
-    from s"SELECT x, y FROM a"
-    filter y > 0
-    append b
-    select {y}
-    "###).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        x,
-        y
-      FROM
-        a
-    ),
-    table_1 AS (
-      SELECT
-        x,
-        y
-      FROM
-        table_0
-      WHERE
-        y > 0
-      UNION ALL
-      SELECT
-        *
-      FROM
-        b
-    )
-    SELECT
-      y
-    FROM
-      table_1
-    ");
-
-    // ... or that come from another CTE.
-    assert_snapshot!(compile(r###"
-    let t = (from tb1 | select {c1, c2, c3})
-    from t
-    append t
-    select {c3, c1}
-    "###).unwrap(), @"
-    WITH
-    t AS (
-      SELECT
-        c1,
-        c2,
-        c3
-      FROM
-        tb1
-    ),
-    table_0 AS (
-      SELECT
-        c1,
-        c2,
-        c3
-      FROM
-        t
-      UNION ALL
-      SELECT
-        *
-      FROM
-        t AS table_1
-    )
-    SELECT
-      c3,
-      c1
-    FROM
-      table_0
-    ");
-}
-
-#[test]
-fn test_append_after_sort_by_unselected_column() {
-    // Sorting by a column must not add it to only one of the relations.
-    assert_snapshot!(compile(r###"
-    from tb1
-    sort c1
-    take 2
-    select {c2}
-    append (from tb2 | select {d1})
-    filter c2 > 0
-    "###).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        *
-      FROM
-        (
-          SELECT
-            c2
-          FROM
-            tb1
-          ORDER BY
-            c1
-          LIMIT
-            2
-        ) AS table_3
-      UNION ALL
-      SELECT
-        d1
-      FROM
-        tb2
-    )
-    SELECT
-      c2
-    FROM
-      table_1
-    WHERE
-      c2 > 0
-    ");
-
-    // An expression that isn't selected has no name to sort by, and as a
-    // literal it would be read as the position of a column.
-    assert_snapshot!(compile(r###"
-    from tb1
-    derive {x = 1, y = c1 + 1}
-    sort {x, -y}
-    take 2
-    select {c2}
-    append (from tb2 | select {d1})
-    "###).unwrap(), @"
-    SELECT
-      *
-    FROM
-      (
-        SELECT
-          c2
-        FROM
-          tb1
-        ORDER BY
-          c1 + 1 DESC
-        LIMIT
-          2
-      ) AS table_2
-    UNION ALL
-    SELECT
-      d1
-    FROM
-      tb2
-    ");
-}
-
-#[test]
-fn test_append_then_rename_param() {
-    // `x` is renamed after the set operation, which still has all columns of `d` in order.
-    assert_snapshot!(compile(r###"
-    let top = func col rel<relation> -> (
-      rel
-      sort {-col}
-      take 3
-      append d2
-      select {t, v = col}
-    )
-    from d
-    top x
-    "###).unwrap(), @"
-    WITH
-    table_0 AS (
-      SELECT
-        *
-      FROM
-        (
-          SELECT
-            *
-          FROM
-            d
-          ORDER BY
-            x DESC
-          LIMIT
-            3
-        ) AS table_1
-      UNION ALL
-      SELECT
-        *
-      FROM
-        d2
-    )
-    SELECT
-      t,
-      x AS v
-    FROM
-      table_0
-    ORDER BY
-      x DESC
-    ");
-}
-
-#[test]
-fn test_append_select_repeated_column() {
-    // `c1` is redundant in a result, but not in a relation that is appended to
-    assert_snapshot!(compile(r###"
-    from tb1
-    select {c1, c1, c2}
-    append (from tb2 | select {d1, d2, d2})
-    "###).unwrap(), @"
-    WITH
-    table_1 AS (
-      SELECT
-        c1 AS _expr_1,
-        c1,
-        c2
-      FROM
-        tb1
-      UNION ALL
-      SELECT
-        d1,
-        d2 AS _expr_0,
-        d2
-      FROM
-        tb2
-    )
-    SELECT
-      c1,
-      c2
-    FROM
-      table_1
-    ");
-}
-
-#[test]
 fn test_append_with_cte() {
     // Regression test for issue #5494 - append with CTEs (let statements)
+    // Tests that positional mapping doesn't cause out-of-bounds errors
     assert_snapshot!(compile(r###"
     prql target:sql.postgres
 

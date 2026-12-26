@@ -10,9 +10,7 @@ input_file: prqlc/prqlc/tests/integration/queries/distinct_on.prql
  table_0 AS (
 -  SELECT
 -    genre_id,
-+  SELECT DISTINCT
-+    ON (genre_id, media_type_id) genre_id,
-     media_type_id,
+-    media_type_id,
 -    album_id,
 -    ROW_NUMBER() OVER (
 -      PARTITION BY
@@ -21,25 +19,33 @@ input_file: prqlc/prqlc/tests/integration/queries/distinct_on.prql
 -      ORDER BY
 -        album_id DESC
 -    ) AS _expr_0
-+    album_id
++  SELECT DISTINCT
++    ON (tracks.genre_id, tracks.media_type_id) tracks.genre_id,
++    tracks.media_type_id,
++    tracks.album_id
    FROM
      tracks
 +  ORDER BY
-+    genre_id,
-+    media_type_id,
-+    album_id DESC
++    tracks.genre_id,
++    tracks.media_type_id,
++    tracks.album_id DESC
  )
  SELECT
-   genre_id,
-   media_type_id,
-   album_id
+-  genre_id,
+-  media_type_id,
+-  album_id
++  table_0.genre_id,
++  table_0.media_type_id,
++  table_0.album_id
  FROM
    table_0
 -WHERE
 -  _expr_0 <= 1
  ORDER BY
-   genre_id DESC,
-   media_type_id
+-  genre_id DESC,
+-  media_type_id
++  table_0.genre_id DESC,
++  table_0.media_type_id
 
 --- generic
 +++ duckdb
