@@ -4,6 +4,13 @@
 
 **Language**:
 
+- A `select` listing same-named columns of two inputs keeps both: after
+  `select {t.id, b.id, b.z}`, a later step previously dropped `t.id` or failed
+  to resolve it. A query ending in `select {t.id, b.id}` now returns two columns
+  named `id`, where the first was named `_expr_0`. This is a small breaking
+  change — an unqualified reference to the shared name after such a `select`
+  (`filter id == 1`) now reports an ambiguous name instead of resolving to the
+  last column. (@prql-bot, #6747)
 - Report duplicate `import` definitions as an error rather than silently keeping
   the last one. `import a.b` followed by `import c.b` now reports
   `duplicate declarations of b`, matching `let` and `type`; use `import d = c.b`

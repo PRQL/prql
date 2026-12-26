@@ -167,6 +167,20 @@ fn extern_ref_to_relation(
     Ok((relation, None))
 }
 
+/// A relation that other relations read can only have one column of each name.
+/// The last one keeps it, as it does when a later column of a tuple takes the
+/// name of an earlier one.
+fn unname_shadowed_columns(columns: &mut [RelationColumn]) {
+    let mut seen = HashSet::new();
+    for column in columns.iter_mut().rev() {
+        if let RelationColumn::Single(name @ Some(_)) = column {
+            if !seen.insert(name.clone()) {
+                *name = None;
+            }
+        }
+    }
+}
+
 fn tuple_fields_to_relation_columns(columns: Vec<TyTupleField>) -> Vec<RelationColumn> {
     columns
         .into_iter()
@@ -258,7 +272,11 @@ impl Lowerer {
         let (relation, name) = match expr {
             TableExpr::RelationVar(expr) => {
                 // a CTE
-                (self.lower_relation(*expr)?, Some(fq_ident.name.clone()))
+                let mut relation = self.lower_relation(*expr)?;
+                if fq_ident.name != "main" {
+                    unname_shadowed_columns(&mut relation.columns);
+                }
+                (relation, Some(fq_ident.name.clone()))
             }
             TableExpr::LocalTable => {
                 extern_ref_to_relation(columns, &fq_ident, &self.database_module_path)?
@@ -314,7 +332,8 @@ impl Lowerer {
                 // create a new table
                 let tid = self.tid.gen();
 
-                let relation = self.lower_relation(expr)?;
+                let mut relation = self.lower_relation(expr)?;
+                unname_shadowed_columns(&mut relation.columns);
 
                 let last_transform = &relation.kind.as_pipeline().unwrap().last().unwrap();
                 let cids = last_transform.as_select().unwrap().clone();
