@@ -436,7 +436,7 @@
   (@prql-bot, #6481)
 - A comma inside parentheses, as in `round(a, 2)`, reports
   ``unexpected `,` inside parentheses`` and says how arguments and tuples are
-  written. It previously reported only ``unexpected ,``. (@max-sixty, #6721)
+  written. It previously reported only `unexpected ,`. (@max-sixty, #6721)
 
 **Documentation**:
 
