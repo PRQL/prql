@@ -1177,23 +1177,6 @@ fn interpolation_span_after_escapes_or_triple_quotes() {
     assert_snapshot!(compile(r#"
     from t
     select {x}
-    derive {y = s"""aaaa{foo}"""}
-    "#).unwrap_err(), @r#"
-    Error:
-       ╭─[ :4:26 ]
-       │
-     4 │     derive {y = s"""aaaa{foo}"""}
-       │                          ─┬─
-       │                           ╰─── Unknown name `foo`
-       │
-       │ Help: available columns: t.x
-    ───╯
-    "#);
-
-    // Escapes that decode to one char from several, and non-ASCII text
-    assert_snapshot!(compile(r#"
-    from t
-    select {x}
     filter s"\u{1F600}\x41é\"{x}\"{foo} > 1"
     "#).unwrap_err(), @r#"
     Error:

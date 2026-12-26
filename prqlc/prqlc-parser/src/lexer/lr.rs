@@ -34,11 +34,9 @@ pub enum TokenKind {
         bind_right: bool,
     },
     /// An s-string or f-string: its prefix, its content with escapes decoded, and
-    /// how to map that content back to the source. In the last, `(index, extra)`
-    /// says that the source has `extra` more chars than the content, just before
-    /// the content's char at `index`, for an escape or for more than one opening
-    /// quote. It only serves error labels, so it isn't serialized. Both are boxed
-    /// to keep tokens small.
+    /// how to map that content back to the source, for error labels: `(index, extra)`
+    /// says that the source has `extra` more chars before the content's `index`.
+    /// Both are boxed to keep tokens small.
     Interpolation(char, Box<str>, #[serde(skip)] Box<[(usize, usize)]>),
 
     /// single-char control tokens
