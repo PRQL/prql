@@ -7607,7 +7607,7 @@ fn test_append_select_multiple() {
       FROM
         (
           SELECT
-            invoice_id,
+            0 AS _expr_1,
             invoice_line_id
           FROM
             invoice_items
@@ -7623,6 +7623,125 @@ fn test_append_select_multiple() {
     ORDER BY
       invoice_id,
       total
+    ");
+}
+
+#[test]
+fn test_append_after_aggregate() {
+    // The appended side keeps all of its columns
+    assert_snapshot!(compile(r"
+    from invoices
+    group { customer_id } (aggregate { total = sum total })
+    append (from refunds | select { customer_id, amount })
+    ").unwrap(), @"
+    SELECT
+      customer_id,
+      COALESCE(SUM(total), 0) AS total
+    FROM
+      invoices
+    GROUP BY
+      customer_id
+    UNION ALL
+    SELECT
+      customer_id,
+      amount
+    FROM
+      refunds
+    ");
+
+    // Reordering the columns afterwards reorders both sides
+    assert_snapshot!(compile(r"
+    from invoices
+    group { customer_id } (aggregate { total = sum total })
+    append (from refunds | select { customer_id, amount })
+    select { total, customer_id }
+    ").unwrap(), @"
+    SELECT
+      COALESCE(SUM(total), 0) AS total,
+      customer_id
+    FROM
+      invoices
+    GROUP BY
+      customer_id
+    UNION ALL
+    SELECT
+      amount,
+      customer_id
+    FROM
+      refunds
+    ");
+
+    // The same without a group
+    assert_snapshot!(compile(r"
+    from invoices
+    aggregate { lowest = min total, highest = max total }
+    append (from refunds | select { low, high })
+    select { highest, lowest }
+    ").unwrap(), @"
+    SELECT
+      MAX(total) AS highest,
+      MIN(total) AS lowest
+    FROM
+      invoices
+    UNION ALL
+    SELECT
+      high,
+      low
+    FROM
+      refunds
+    ");
+
+    // A `select` before the `append` sets the order the two sides line up in
+    assert_snapshot!(compile(r"
+    from invoices
+    group { customer_id } (aggregate { total = sum total })
+    select { total, customer_id }
+    append (from refunds | select { amount, customer_id })
+    ").unwrap(), @"
+    SELECT
+      COALESCE(SUM(total), 0) AS total,
+      customer_id
+    FROM
+      invoices
+    GROUP BY
+      customer_id
+    UNION ALL
+    SELECT
+      amount,
+      customer_id
+    FROM
+      refunds
+    ");
+
+    // `remove` compiles to `EXCEPT ALL`, which lines columns up the same way
+    assert_snapshot!(compile(r"
+    prql target:sql.postgres
+
+    from invoices
+    group { customer_id } (aggregate { total = sum total })
+    remove (from refunds | select { customer_id, amount })
+    ").unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        customer_id,
+        amount
+      FROM
+        refunds
+    )
+    SELECT
+      customer_id,
+      COALESCE(SUM(total), 0) AS total
+    FROM
+      invoices
+    GROUP BY
+      customer_id
+    EXCEPT
+      ALL
+    SELECT
+      *
+    FROM
+      table_0
     ");
 }
 
