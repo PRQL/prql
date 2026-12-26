@@ -4,6 +4,8 @@
 
 **Language**:
 
+- Table s-strings now accept SQL queries starting with `WITH`, so a PRQL
+  pipeline can use a query containing CTEs. (@JohnAdib, #6753)
 - Report duplicate `import` definitions as an error rather than silently keeping
   the last one. `import a.b` followed by `import c.b` now reports
   `duplicate declarations of b`, matching `let` and `type`; use `import d = c.b`
