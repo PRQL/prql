@@ -1094,7 +1094,7 @@ impl Lowerer {
                         "This table contains unnamed columns that need to be referenced by name",
                     )
                     .with_span(self.root_mod.span_map.get(&id).cloned())
-                    .push_hint("the name may have been overridden later in the pipeline.")),
+                    .push_hint("the name may have been overridden later in the pipeline, or may refer to a variable; `this.name` refers to a column, and `name = name` names the variable's value")),
                 };
                 log::trace!("lookup cid of name={name:?} in input {input_columns:?}");
 
