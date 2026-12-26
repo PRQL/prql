@@ -10,21 +10,23 @@ input_file: prqlc/prqlc/tests/integration/queries/sort_2.prql
  table_1 AS (
    SELECT
 -    album_id AS "AA",
-+    album_id AS `AA`,
-     artist_id
+-    artist_id
++    albums.album_id AS `AA`,
++    albums.artist_id
    FROM
      albums
  ),
  table_0 AS (
    SELECT
 -    "AA",
-+    `AA`,
-     artist_id
+-    artist_id
++    table_1.`AA`,
++    table_1.artist_id
    FROM
      table_1
    WHERE
 -    "AA" >= 25
-+    `AA` >= 25
++    table_1.`AA` >= 25
  )
  SELECT
 -  table_0."AA",

@@ -266,7 +266,7 @@ fn test_quoting_style(#[case] dialect: sql::Dialect, #[case] expected_sql: &'sta
 #[rstest]
 #[case::clickhouse(
     sql::Dialect::ClickHouse,
-    "formatDateTimeInJodaSyntax(invoice_date, 'dd/MM/yyyy')"
+    "formatDateTimeInJodaSyntax(invoices.invoice_date, 'dd/MM/yyyy')"
 )]
 #[case::duckdb(sql::Dialect::DuckDb, "strftime(invoice_date, '%d/%m/%Y')")]
 #[case::postgres(sql::Dialect::Postgres, "TO_CHAR(invoice_date, 'DD/MM/YYYY')")]
@@ -304,7 +304,7 @@ FROM
 #[case::duckdb(sql::Dialect::DuckDb, "datediff('day', date_col, date_col2)")]
 #[case::mssql(sql::Dialect::MsSql, "DATEDIFF(day, date_col, date_col2)")]
 #[case::mysql(sql::Dialect::MySql, "TIMESTAMPDIFF(day, date_col, date_col2)")]
-#[case::clickhouse(sql::Dialect::ClickHouse, "dateDiff('day', date_col, date_col2)")]
+#[case::clickhouse(sql::Dialect::ClickHouse, "dateDiff('day', t.date_col, t.date_col2)")]
 #[case::bigquery(sql::Dialect::BigQuery, "DATE_DIFF(date_col2, date_col, day)")]
 fn date_diff_operator(#[case] dialect: sql::Dialect, #[case] expected_date_diff: &'static str) {
     let query = r#"
@@ -428,7 +428,7 @@ fn date_to_text_bigquery_rfc3339() {
 #[case::duckdb(sql::Dialect::DuckDb, "DATE_TRUNC('day', event_time)")]
 #[case::postgres(sql::Dialect::Postgres, "DATE_TRUNC('day', event_time)")]
 #[case::mssql(sql::Dialect::MsSql, "DATETRUNC(day, event_time)")]
-#[case::clickhouse(sql::Dialect::ClickHouse, "DATE_TRUNC('day', event_time)")]
+#[case::clickhouse(sql::Dialect::ClickHouse, "DATE_TRUNC('day', events.event_time)")]
 #[case::bigquery(sql::Dialect::BigQuery, "DATE_TRUNC(event_time, DAY)")]
 fn date_trunc_operator(#[case] dialect: sql::Dialect, #[case] expected_date_trunc: &'static str) {
     let query = r#"
@@ -1726,7 +1726,7 @@ fn test_sorts_01() {
     FROM
       table_0
     ORDER BY
-      renamed
+      _expr_0
     ");
 }
 
@@ -1788,7 +1788,7 @@ fn test_sorts_03() {
         a
         LEFT OUTER JOIN b ON a.col = b.col
       ORDER BY
-        a._expr_0
+        a.col
       LIMIT
         5
     )
@@ -4028,7 +4028,7 @@ fn test_prql_to_sql_table() {
       newest_employees
       INNER JOIN average_salaries ON newest_employees.country = average_salaries.country
     ORDER BY
-      employees.tenure
+      newest_employees.tenure
     "
     );
 }
@@ -4332,8 +4332,8 @@ fn test_target_clickhouse() {
 
     assert_snapshot!((compile(query).unwrap()), @"
     SELECT
-      *,
-      `event.type` AS event_type_dotted
+      github_json.*,
+      github_json.`event.type` AS event_type_dotted
     FROM
       github_json
     ");
@@ -6118,11 +6118,11 @@ fn test_now() {
     filter test_time < date.now
     "#).unwrap(), @"
     SELECT
-      *
+      test_tables.*
     FROM
       test_tables
     WHERE
-      test_time < now()
+      test_tables.test_time < now()
     ");
 }
 #[test]
@@ -6316,7 +6316,7 @@ fn test_read_json_clickhouse() {
         file ('data.json', 'Json')
     )
     SELECT
-      *
+      table_0.*
     FROM
       table_0
     "

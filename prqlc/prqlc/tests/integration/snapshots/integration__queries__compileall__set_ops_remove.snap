@@ -4,6 +4,39 @@ expression: "# mssql:test\nlet distinct = rel -> (from t = _param.rel | group {t
 input_file: prqlc/prqlc/tests/integration/queries/set_ops_remove.prql
 ---
 --- generic
++++ clickhouse
+@@ -14,26 +14,26 @@
+ ),
+ table_1 AS (
+   SELECT
+     1 AS a
+   UNION ALL
+   SELECT
+     2 AS a
+ ),
+ table_2 AS (
+   SELECT
+-    a
++    table_0.a
+   FROM
+     table_0
+   EXCEPT
+     DISTINCT
+   SELECT
+     *
+   FROM
+     table_1
+ )
+ SELECT
+-  a
++  table_2.a
+ FROM
+   table_2
+ ORDER BY
+-  a
++  table_2.a
+
+--- generic
 +++ mssql
 @@ -18,21 +18,20 @@
    UNION ALL

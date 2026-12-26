@@ -4,6 +4,61 @@ expression: "from invoices\nderive total = case [total < 10 => total * 2, true =
 input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,41 +1,41 @@
+ WITH
+ table_1 AS (
+   SELECT
+     *
+   FROM
+     (
+       SELECT
+-        invoice_id,
++        invoices.invoice_id,
+         CASE
+-          WHEN total < 10 THEN total * 2
+-          ELSE total
++          WHEN invoices.total < 10 THEN invoices.total * 2
++          ELSE invoices.total
+         END AS _expr_0,
+-        customer_id
++        invoices.customer_id
+       FROM
+         invoices
+       LIMIT
+         5
+     ) AS table_3
+   UNION ALL
+   SELECT
+     *
+   FROM
+     (
+       SELECT
+-        invoice_id,
++        invoice_items.invoice_id,
+         CASE
+-          WHEN unit_price < 1 THEN unit_price * 2
+-          ELSE unit_price
++          WHEN invoice_items.unit_price < 1 THEN invoice_items.unit_price * 2
++          ELSE invoice_items.unit_price
+         END AS unit_price,
+-        invoice_line_id
++        invoice_items.invoice_line_id
+       FROM
+         invoice_items
+       LIMIT
+         5
+     ) AS table_4
+ )
+ SELECT
+-  customer_id * 2 AS a,
+-  ROUND(invoice_id * _expr_0, 1) AS b
++  table_1.customer_id * 2 AS a,
++  ROUND(table_1.invoice_id * table_1._expr_0, 1) AS b
+ FROM
+   table_1
+
+--- generic
 +++ postgres
 @@ -1,41 +1,35 @@
  WITH

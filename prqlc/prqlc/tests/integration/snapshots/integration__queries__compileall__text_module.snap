@@ -5,42 +5,66 @@ input_file: prqlc/prqlc/tests/integration/queries/text_module.prql
 ---
 --- generic
 +++ clickhouse
-@@ -3,33 +3,33 @@
+@@ -1,35 +1,35 @@
+ WITH
+ table_0 AS (
    SELECT
-     title,
-     CONCAT('  ', title, '  ') AS title_and_spaces,
-     LOWER(title) AS low,
-     UPPER(title) AS up,
-     LTRIM(title) AS ltrimmed,
-     RTRIM(title) AS rtrimmed,
-     TRIM(title) AS trimmed,
-     CHAR_LENGTH(title) AS len,
-     SUBSTRING(title, 2, 5) AS subs,
+-    title,
+-    CONCAT('  ', title, '  ') AS title_and_spaces,
+-    LOWER(title) AS low,
+-    UPPER(title) AS up,
+-    LTRIM(title) AS ltrimmed,
+-    RTRIM(title) AS rtrimmed,
+-    TRIM(title) AS trimmed,
+-    CHAR_LENGTH(title) AS len,
+-    SUBSTRING(title, 2, 5) AS subs,
 -    REPLACE (title, 'al', 'PIKA') AS "replace"
-+    REPLACE (title, 'al', 'PIKA') AS `replace`
++    albums.title,
++    CONCAT('  ', albums.title, '  ') AS title_and_spaces,
++    LOWER(albums.title) AS low,
++    UPPER(albums.title) AS up,
++    LTRIM(albums.title) AS ltrimmed,
++    RTRIM(albums.title) AS rtrimmed,
++    TRIM(albums.title) AS trimmed,
++    CHAR_LENGTH(albums.title) AS len,
++    SUBSTRING(albums.title, 2, 5) AS subs,
++    REPLACE (albums.title, 'al', 'PIKA') AS `replace`
    FROM
      albums
  )
  SELECT
-   title,
-   title_and_spaces,
-   low,
-   up,
-   ltrimmed,
-   rtrimmed,
-   trimmed,
-   len,
-   subs,
+-  title,
+-  title_and_spaces,
+-  low,
+-  up,
+-  ltrimmed,
+-  rtrimmed,
+-  trimmed,
+-  len,
+-  subs,
 -  "replace"
-+  `replace`
++  table_0.title,
++  table_0.title_and_spaces,
++  table_0.low,
++  table_0.up,
++  table_0.ltrimmed,
++  table_0.rtrimmed,
++  table_0.trimmed,
++  table_0.len,
++  table_0.subs,
++  table_0.`replace`
  FROM
    table_0
  WHERE
-   title LIKE CONCAT('Black', '%')
-   OR title LIKE CONCAT('%', 'Sabbath', '%')
-   OR title LIKE CONCAT('%', 'os')
+-  title LIKE CONCAT('Black', '%')
+-  OR title LIKE CONCAT('%', 'Sabbath', '%')
+-  OR title LIKE CONCAT('%', 'os')
++  table_0.title LIKE CONCAT('Black', '%')
++  OR table_0.title LIKE CONCAT('%', 'Sabbath', '%')
++  OR table_0.title LIKE CONCAT('%', 'os')
  ORDER BY
-   title
+-  title
++  table_0.title
 
 --- generic
 +++ duckdb
