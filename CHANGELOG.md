@@ -128,6 +128,9 @@
   `sql.postgres` compiles a timestamp or time with an offset or `Z` to
   `TIMESTAMPTZ '…'` or `TIMETZ '…'`, which keep the offset that `TIMESTAMP '…'`
   and `TIME '…'` dropped. (@prql-bot, #6593)
+- A null column of a relation with a `take` or `sort` can be combined with a
+  column of any type by `append` on the `sql.bigquery` target, which typed it as
+  `INT64`. (@max-sixty, #6735)
 - A `case` expression piped into `in`, such as
   `(case [a => 1, true => 2]) | in [1, 3]`, compiles to `CASE ... END IN (...)`.
   It previously raised
