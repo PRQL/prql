@@ -14,7 +14,6 @@ members = [
 resolver = "2"
 
 [workspace.package]
-authors = ["PRQL Developers"]
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/PRQL/prql"
@@ -47,10 +46,6 @@ consolidate-commits = true
 
 [workspace.dependencies]
 anyhow = "1.0.103"
-arrow = { version = "53", features = [
-  "pyarrow",
-  "prettyprint",
-], default-features = false }
 enum-as-inner = "0.7.0"
 insta = { version = "1.47.2", features = ["colors", "glob", "yaml", "filters"] }
 insta-cmd = "0.7.0"
