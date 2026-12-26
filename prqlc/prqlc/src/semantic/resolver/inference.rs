@@ -4,7 +4,7 @@ use super::Resolver;
 use crate::ir::decl::{Decl, TableDecl, TableExpr};
 use crate::ir::pl::{Lineage, LineageColumn, LineageInput};
 use crate::pr::{Ident, Ty, TyTupleField};
-use crate::semantic::{NS_DEFAULT_DB, NS_INFER};
+use crate::semantic::{table_and_schema_message, NS_DEFAULT_DB, NS_INFER};
 use crate::Result;
 
 impl Resolver<'_> {
@@ -14,7 +14,9 @@ impl Resolver<'_> {
         col_name: &str,
     ) -> Result<(), String> {
         let table = self.root_mod.module.get_mut(table_ident).unwrap();
-        let table_decl = table.kind.as_table_decl_mut().unwrap();
+        let Some(table_decl) = table.kind.as_table_decl_mut() else {
+            return Err(table_and_schema_message(table_ident));
+        };
 
         let Some(columns) = table_decl.ty.as_mut().and_then(|t| t.as_relation_mut()) else {
             return Err(format!("Variable {table_ident} is not a relation."));

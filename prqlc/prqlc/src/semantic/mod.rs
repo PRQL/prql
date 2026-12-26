@@ -120,6 +120,15 @@ pub const NS_INFER_MODULE: &str = "_infer_module";
 // shadowing column (see `Module::lookup` and the ident resolver).
 pub const NS_SHADOWING_COL: &str = "_shadowing_col";
 
+/// Message for `from a | join a.b`. A name in the default database has a single
+/// declaration, so inferring the schema `a` replaces the table `a`.
+fn table_and_schema_message(ident: &pl::Ident) -> String {
+    format!(
+        "`{}` is used as both a table and a schema, which isn't supported",
+        ident.name
+    )
+}
+
 impl Stmt {
     pub fn new(kind: StmtKind) -> Stmt {
         Stmt {

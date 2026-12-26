@@ -917,6 +917,155 @@ fn test_error_after_non_ascii() {
     "#);
 }
 
+// https://github.com/PRQL/prql/issues/4474
+#[test]
+fn module_as_relation() {
+    assert_snapshot!(compile("
+    from `math`
+    select c
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :2:10 ]
+       │
+     2 │     from `math`
+       │          ───┬──
+       │             ╰──── expected a table or query, but found module `std.math`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.math`
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    module foo { let a = 5 }
+    from employees | append foo
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:29 ]
+       │
+     3 │     from employees | append foo
+       │                             ─┬─
+       │                              ╰─── expected a table or query, but found module `foo`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.foo`
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from employees
+    join this (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:10 ]
+       │
+     3 │     join this (==id)
+       │          ──┬─
+       │            ╰─── expected a table or query, but found `this`
+    ───╯
+    ");
+
+    // As the hint suggests
+    assert_snapshot!(compile("
+    let t = default_db.math
+    from employees
+    join t (==id)
+    select {employees.id, t.c}
+    ").unwrap(), @"
+    WITH
+    t AS (
+      SELECT
+        *
+      FROM
+        math
+    )
+    SELECT
+      employees.id,
+      t.c
+    FROM
+      employees
+      INNER JOIN t ON employees.id = t.id
+    ");
+}
+
+#[test]
+fn table_and_schema_of_the_same_name() {
+    assert_snapshot!(compile("
+    from sales
+    join sales.orders (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :2:10 ]
+       │
+     2 │     from sales
+       │          ──┬──
+       │            ╰──── `sales` is used as both a table and a schema, which isn't supported
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from sales.orders
+    join sales (==id)
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:19 ]
+       │
+     3 │     join sales (==id)
+       │                   ─┬
+       │                    ╰── `sales` is used as both a table and a schema, which isn't supported
+       │
+       │ Help: available columns: orders.id, sales.id
+    ───╯
+    ");
+
+    assert_snapshot!(compile("
+    from sales.orders
+    join sales true
+    ").unwrap_err(), @"
+    Error:
+       ╭─[ :3:10 ]
+       │
+     3 │     join sales true
+       │          ──┬──
+       │            ╰──── `sales` is used as both a table and a schema, which isn't supported
+    ───╯
+    ");
+
+    // The schema's use alone is fine, whether or not the table is declared
+    assert_snapshot!(compile("
+    let orders = (from sales.orders)
+    let totals = (from sales | aggregate {n = count this})
+    from orders
+    ").unwrap(), @"
+    WITH
+    orders AS (
+      SELECT
+        *
+      FROM
+        sales.orders
+    )
+    SELECT
+      *
+    FROM
+      orders
+    ");
+}
+
+#[test]
+fn just_std() {
+    assert_snapshot!(compile(r###"
+    std
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:5 ]
+       │
+     2 │     std
+       │     ─┬─
+       │      ╰─── expected a table or query, but found module `std`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.std`
+    ───╯
+    ");
+}
+
 #[test]
 fn test_relation_literal_invalid_shape() {
     // Previously panicked in lowering on an unnamed column.
