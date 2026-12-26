@@ -800,11 +800,6 @@ impl DialectHandler for DuckDbDialect {
         Some(ColumnExclude::Exclude)
     }
 
-    fn except_all(&self) -> bool {
-        // https://duckdb.org/docs/sql/query_syntax/setops.html
-        false
-    }
-
     fn supports_distinct_on(&self) -> bool {
         true
     }
@@ -1279,7 +1274,7 @@ Set-ops have quite different support in major SQL dialects. This is an attempt t
 | UNION ALL                     | x       | x      | x        | x        | x
 | EXCEPT (implicit DISTINCT)    | x       |        | x        | x        | x
 | EXCEPT DISTINCT               |         | x      | x        | x        | x
-| EXCEPT ALL                    |         |        | x        | x        |
+| EXCEPT ALL                    |         |        | x        | x        | x
 
 
 ### UNION DISTINCT
