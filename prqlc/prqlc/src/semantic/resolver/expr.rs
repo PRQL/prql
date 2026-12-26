@@ -260,24 +260,26 @@ impl pl::PlFold for Resolver<'_> {
                 let exprs = self.fold_exprs(exprs)?;
 
                 // flatten
-                let mut fields: Vec<pl::Expr> = Vec::with_capacity(exprs.len());
-                let mut in_wildcard: Vec<pl::Expr> = Vec::new();
+                let mut fields: Vec<(bool, pl::Expr)> = Vec::new();
                 for expr in exprs {
-                    match expr.kind {
-                        pl::ExprKind::Tuple(mut items) if expr.flatten => {
-                            // A wildcard of unknown columns can't be told apart from the
-                            // columns listed beside it, so don't repeat those.
-                            if items.iter().any(is_unknown_columns) {
-                                items.retain(|i| !fields.iter().any(|f| is_same_column(f, i)));
-                                in_wildcard.extend(items.iter().cloned());
-                            }
-                            fields.extend(items);
+                    let (in_wildcard, items) = match expr.kind {
+                        // `flatten` items are wildcards of unknown columns
+                        pl::ExprKind::Tuple(items) if expr.flatten => {
+                            (items.iter().any(|i| i.flatten), items)
                         }
-                        _ if in_wildcard.iter().any(|i| is_same_column(i, &expr)) => {}
-                        _ => fields.push(expr),
+                        _ => (false, vec![expr]),
+                    };
+                    for item in items {
+                        // A wildcard of unknown columns can't be told apart from the
+                        // columns listed beside it, so don't repeat those.
+                        let is_repeated =
+                            |(w, f): &(bool, _)| (*w || in_wildcard) && is_same_column(f, &item);
+                        if !fields.iter().any(is_repeated) {
+                            fields.push((in_wildcard, item));
+                        }
                     }
                 }
-                let exprs = fields;
+                let exprs = fields.into_iter().map(|(_, f)| f).collect();
 
                 pl::Expr {
                     kind: pl::ExprKind::Tuple(exprs),
@@ -434,12 +436,9 @@ impl Resolver<'_> {
         // The input that provides this module's wildcard, if there is one. The
         // wildcard covers all of the input's own columns.
         let wildcard_input = (module.names.get(NS_INFER)).and_then(|decl| decl.declared_at);
-        let is_covered = |decl: &Decl| match &decl.kind {
-            DeclKind::Column(target_id) => {
-                wildcard_input.is_some()
-                    && (decl.declared_at == wildcard_input || Some(*target_id) == wildcard_input)
-            }
-            _ => false,
+        let is_covered = |decl: &Decl| {
+            (decl.kind.as_column().zip(wildcard_input))
+                .is_some_and(|(id, input)| *id == input || decl.declared_at == wildcard_input)
         };
 
         let mut fields = Vec::new();
@@ -461,10 +460,9 @@ impl Resolver<'_> {
                     };
                     // It takes the position of the first column that it covers.
                     // Those that have been inferred since have no position.
-                    let covered = module.names.values().filter(|d| is_covered(d));
-                    let order = (covered.map(|d| d.order))
-                        .filter(|order| *order > 0)
-                        .fold(decl.order, usize::min);
+                    let order = (module.names.values())
+                        .filter(|d| d.order > 0 && is_covered(d))
+                        .fold(decl.order, |order, d| order.min(d.order));
                     fields.push((order, None, field));
                 }
                 DeclKind::Module(submodule) => fields.extend(
@@ -578,15 +576,8 @@ fn step_overfills(func: &pl::Func, n_args: usize) -> bool {
     takes_relation_last && n_args >= func.params.len().saturating_sub(func.args.len())
 }
 
-/// True iff the expression stands for the columns of an input that aren't known.
-fn is_unknown_columns(expr: &pl::Expr) -> bool {
-    (expr.kind.as_ident()).is_some_and(|ident| ident.path.is_empty() && ident.name == NS_SELF)
-}
-
 /// True iff both expressions refer to one column of an input, by its name.
 fn is_same_column(a: &pl::Expr, b: &pl::Expr) -> bool {
-    (a.kind.as_ident()).is_some_and(|ident| ident.path.len() > 1)
-        && a.kind.as_ident() == b.kind.as_ident()
-        && (a.target_id.is_some() && a.target_id == b.target_id)
+    (a.kind.as_ident()).is_some_and(|i| i.path.len() > 1 && Some(i) == b.kind.as_ident())
         && (a.alias.is_none() && b.alias.is_none())
 }
