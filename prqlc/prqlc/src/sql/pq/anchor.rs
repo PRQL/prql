@@ -240,6 +240,7 @@ pub(super) fn anchor_split(
     let cols_at_split = preceding_select.as_select().unwrap();
 
     log::debug!("split pipeline, first pipeline output: {cols_at_split:?}");
+    let after_set_operation = (preceding.iter().rev().nth(1)).is_some_and(|t| t.is_set_operation());
 
     // redefine columns of the atomic pipeline
     let mut cid_redirects = HashMap::<CId, CId>::new();
@@ -265,6 +266,14 @@ pub(super) fn anchor_split(
 
         let col = match old_def {
             ColumnDecl::RelationColumn(_, _, RelationColumn::Wildcard) => RelationColumn::Wildcard,
+            // A `*` can't rename a column, so it's read by its own name, if that's free,
+            // and gets the new one here.
+            ColumnDecl::RelationColumn(_, _, RelationColumn::Single(Some(name)))
+                if after_set_operation && used_new_names.insert(name.clone()) =>
+            {
+                ctx.column_names.insert(*old_cid, name.clone());
+                RelationColumn::Single(Some(name.clone()))
+            }
             _ => RelationColumn::Single(new_name),
         };
 
@@ -872,6 +881,47 @@ mod test {
           table_1
         LIMIT
           3
+        ");
+    }
+
+    #[test]
+    fn test_append_before_column_of_same_name() {
+        // the old `b` can't be renamed within the union's `*`
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        append old
+        select {a, b}
+        derive {b = a + 2}
+        filter a > 0
+        "###).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            *
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        ),
+        table_0 AS (
+          SELECT
+            a,
+            b AS _expr_0,
+            a + 2 AS b
+          FROM
+            table_1
+        )
+        SELECT
+          a,
+          _expr_0,
+          b
+        FROM
+          table_0
+        WHERE
+          a > 0
         ");
     }
 
