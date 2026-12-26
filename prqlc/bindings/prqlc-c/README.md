@@ -23,7 +23,7 @@ dependencies, for example:
 - [examples/minimal-c/main.c](examples/minimal-c/main.c) — minimal C example
   covering `compile`, custom `Options`, error handling, and the staged
   `prql_to_pl` / `pl_to_rq` entry points.
-- [examples/minimal-cpp](examples/minimal-cpp) — the same flow using the
+- [examples/minimal-cpp](examples/minimal-cpp) — a default `compile` using the
   generated C++ header.
 - [examples/minimal-zig](examples/minimal-zig) — a Zig example that translates
   `prqlc.h` into a Zig module with `addTranslateC`.
