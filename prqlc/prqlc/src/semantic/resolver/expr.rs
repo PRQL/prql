@@ -260,13 +260,21 @@ impl pl::PlFold for Resolver<'_> {
                 let exprs = self.fold_exprs(exprs)?;
 
                 // flatten
-                let exprs = exprs
-                    .into_iter()
-                    .flat_map(|e| match e.kind {
-                        pl::ExprKind::Tuple(items) if e.flatten => items,
-                        _ => vec![e],
-                    })
-                    .collect_vec();
+                let mut fields: Vec<pl::Expr> = Vec::with_capacity(exprs.len());
+                for expr in exprs {
+                    match expr.kind {
+                        pl::ExprKind::Tuple(mut items) if expr.flatten => {
+                            // A wildcard of unknown columns can't be told apart from the
+                            // columns listed ahead of it, so don't repeat those.
+                            if items.iter().any(is_unknown_columns) {
+                                items.retain(|i| !fields.iter().any(|f| is_same_column(f, i)));
+                            }
+                            fields.extend(items);
+                        }
+                        _ => fields.push(expr),
+                    }
+                }
+                let exprs = fields;
 
                 pl::Expr {
                     kind: pl::ExprKind::Tuple(exprs),
@@ -565,4 +573,17 @@ fn step_overfills(func: &pl::Func, n_args: usize) -> bool {
         .and_then(|p| p.ty.as_ref())
         .is_some_and(|t| t.is_relation());
     takes_relation_last && n_args >= func.params.len().saturating_sub(func.args.len())
+}
+
+/// True iff the expression stands for the columns of an input that aren't known.
+fn is_unknown_columns(expr: &pl::Expr) -> bool {
+    (expr.kind.as_ident()).is_some_and(|ident| ident.path.is_empty() && ident.name == NS_SELF)
+}
+
+/// True iff both expressions refer to one column of an input, by its name.
+fn is_same_column(a: &pl::Expr, b: &pl::Expr) -> bool {
+    (a.kind.as_ident()).is_some_and(|ident| ident.path.len() > 1)
+        && a.kind.as_ident() == b.kind.as_ident()
+        && (a.target_id.is_some() && a.target_id == b.target_id)
+        && (a.alias.is_none() && b.alias.is_none())
 }

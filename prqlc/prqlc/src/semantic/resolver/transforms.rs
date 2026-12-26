@@ -1843,6 +1843,54 @@ mod tests {
 
     /// The columns of a relation that is expanded keep the order of the frame.
     #[test]
+    fn test_listed_column_before_wildcard() {
+        // the wildcard doesn't repeat `n`
+        assert_snapshot!(crate::tests::compile(r###"
+        let l = (
+          x = (from t | derive {n = c + 1})
+          select {n, this.*}
+        )
+        from l
+        filter n > 1
+        "###).unwrap(), @"
+        WITH
+        l AS (
+          SELECT
+            c + 1 AS n,
+            *
+          FROM
+            t
+        )
+        SELECT
+          *
+        FROM
+          l
+        WHERE
+          n > 1
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        from t
+        join x = (from u | derive {p = d * 2}) (==id)
+        select {x.p, x.*}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            d * 2 AS p
+          FROM
+            u
+        )
+        SELECT
+          table_0.*
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.id
+        ");
+    }
+
+    #[test]
     fn test_named_pipeline_renamed_beside_join() {
         // `d` comes from another input, but goes by the new name as well
         assert_snapshot!(crate::tests::compile(r###"
