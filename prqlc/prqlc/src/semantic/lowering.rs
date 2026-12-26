@@ -17,7 +17,7 @@ use crate::ir::rq::{
     self, CId, RelationColumn, RelationLiteral, RelationalQuery, TId, TableDecl, Transform,
 };
 use crate::pr::TyTupleField;
-use crate::semantic::{table_and_schema_message, write_pl, NS_DEFAULT_DB, NS_THAT, NS_THIS};
+use crate::semantic::{table_and_schema_message, write_pl, NS_DEFAULT_DB};
 use crate::utils::{toposort, IdGenerator};
 use crate::{Error, Reason, Result, Span, WithErrorInfo};
 
@@ -511,9 +511,7 @@ impl Lowerer {
         })
         .with_span(get_span_of_id(self, Some(id)));
 
-        // `this` and `that` mean the current relation, rather than a table
-        let is_relation_name = [NS_THIS, NS_THAT].contains(&name.as_str());
-        if !is_module || is_relation_name || ident.starts_with_part(NS_DEFAULT_DB) {
+        if !is_module {
             return error;
         }
         // Suggest a variable, since `from default_db.x` refers to `x` in a

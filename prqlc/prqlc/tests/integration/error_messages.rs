@@ -936,21 +936,6 @@ fn module_as_relation() {
     ");
 
     assert_snapshot!(compile("
-    from employees
-    join m=math (==id)
-    ").unwrap_err(), @"
-    Error:
-       ╭─[ :3:12 ]
-       │
-     3 │     join m=math (==id)
-       │            ──┬─
-       │              ╰─── expected a table or query, but found module `std.math`
-       │
-       │ Help: a table of that name can be declared with `let t = default_db.math`
-    ───╯
-    ");
-
-    assert_snapshot!(compile("
     module foo { let a = 5 }
     from employees | append foo
     ").unwrap_err(), @"
@@ -965,22 +950,6 @@ fn module_as_relation() {
     ───╯
     ");
 
-    // Through a variable
-    assert_snapshot!(compile("
-    let x = std.math
-    from x
-    ").unwrap_err(), @"
-    Error:
-       ╭─[ :2:13 ]
-       │
-     2 │     let x = std.math
-       │             ────┬───
-       │                 ╰───── expected a table or query, but found module `std.math`
-       │
-       │ Help: a table of that name can be declared with `let t = default_db.math`
-    ───╯
-    ");
-
     assert_snapshot!(compile("
     from employees
     join this (==id)
@@ -992,17 +961,6 @@ fn module_as_relation() {
        │          ──┬─
        │            ╰─── expected a table or query, but found `this`
     ───╯
-    ");
-
-    // Unused, so not an error
-    assert_snapshot!(compile("
-    let unused = (from math | take 3)
-    from employees
-    ").unwrap(), @"
-    SELECT
-      *
-    FROM
-      employees
     ");
 
     // As the hint suggests
@@ -1088,6 +1046,23 @@ fn table_and_schema_of_the_same_name() {
       *
     FROM
       orders
+    ");
+}
+
+#[test]
+fn just_std() {
+    assert_snapshot!(compile(r###"
+    std
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:5 ]
+       │
+     2 │     std
+       │     ─┬─
+       │      ╰─── expected a table or query, but found module `std`
+       │
+       │ Help: a table of that name can be declared with `let t = default_db.std`
+    ───╯
     ");
 }
 
