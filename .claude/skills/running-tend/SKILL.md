@@ -114,6 +114,23 @@ dotnet test prqlc/bindings/dotnet -m:1
 Restore prints `NU1903` for `Newtonsoft.Json` 9.0.1, pulled in transitively by
 `Microsoft.NET.Test.Sdk`. It predates any change under review — don't chase it.
 
+## Verifying a change to compiler semantics
+
+A change to how `prqlc` resolves or lowers a query can return wrong rows while
+its SQL stays valid, and the suite rarely holds the query that breaks. The
+evidence for "no regression" is the SQL `main` produces for the same query — not
+that the new SQL is valid, runs, or passes the suite. This holds when writing
+the change, when reviewing it before the push, and in `tend-review`.
+
+- Build `main`'s compiler in a worktree with its own `CARGO_TARGET_DIR`, compile
+  each probe with both binaries, and diff the SQL. A difference stays a
+  candidate until its mechanism shows every row comes out the same.
+- Probe every position the changed code reaches, not only the one the change
+  targets: a whole column in `select`, `derive`, `sort` or a group key; nested
+  in arithmetic, `filter`, a `take` range or a join condition; inside
+  `aggregate`; and after a transform that changes what an earlier column holds
+  (`group`, `append`, `loop`, `join side:right`).
+
 ## Weekly maintenance
 
 These tasks run as Step 3 of the bundled weekly skill (only when
