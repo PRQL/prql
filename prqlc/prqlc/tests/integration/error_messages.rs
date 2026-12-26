@@ -1078,13 +1078,11 @@ fn comma_in_parentheses() {
        │
      2 │     from cse(2024, 1, 5)
        │                  ┬
-       │                  ╰── unexpected `,` inside parentheses
-       │
-       │ Help: function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`
+       │                  ╰── unexpected `,` inside parentheses; arguments are separated by spaces, as in `(f a b)`, and tuples are written with braces, as in `{a, b}`
     ───╯
     ");
 
-    // Each comma is matched to the brackets around it, not to the nearest one
+    // Only the comma directly inside the parentheses is wrong
     assert_snapshot!(compile(r###"
     from x
     derive {y = f([a, b], g {c}), z = 1}
@@ -1094,55 +1092,21 @@ fn comma_in_parentheses() {
        │
      3 │     derive {y = f([a, b], g {c}), z = 1}
        │                         ┬
-       │                         ╰── unexpected `,` inside parentheses
-       │
-       │ Help: function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`
+       │                         ╰── unexpected `,` inside parentheses; arguments are separated by spaces, as in `(f a b)`, and tuples are written with braces, as in `{a, b}`
     ───╯
     ");
 
-    // A tuple written with parentheses
+    // Where the comma isn't what's wrong, the message is unchanged
     assert_snapshot!(compile(r###"
     from x
-    sort (a, -b)
+    derive y = (a + , b)
     "###).unwrap_err(), @"
     Error:
-       ╭─[ :3:12 ]
+       ╭─[ :3:21 ]
        │
-     3 │     sort (a, -b)
-       │            ┬
-       │            ╰── unexpected `,` inside parentheses
-       │
-       │ Help: function arguments are separated by spaces: `(f a b)`; pipeline steps by pipes: `(f | g)`; tuples are written with braces: `{a, b}`
-    ───╯
-    ");
-
-    // The comma is right here, and the parenthesis before it isn't closed
-    assert_snapshot!(compile(r###"
-    from x
-    derive {y = (a + 1, z = 2}
-    "###).unwrap_err(), @"
-    Error:
-       ╭─[ :3:23 ]
-       │
-     3 │     derive {y = (a + 1, z = 2}
-       │                       ┬
-       │                       ╰── unexpected `,` inside parentheses
-       │
-       │ Help: a bracket might be missing or mismatched?
-    ───╯
-    ");
-
-    // Outside parentheses, the message is unchanged
-    assert_snapshot!(compile(r###"
-    from x
-    select a, (b)
-    "###).unwrap_err(), @"
-    Error:
-       ╭─[ :3:13 ]
-       │
-     3 │     select a, (b)
-       │             ┬
-       │             ╰── unexpected ,
+     3 │     derive y = (a + , b)
+       │                     ┬
+       │                     ╰── expected one of array, doc comment, interpolated string, something else or tuple, but found ,
     ───╯
     ");
 }

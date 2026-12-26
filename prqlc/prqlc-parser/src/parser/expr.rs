@@ -60,6 +60,13 @@ where
                 .delimited_by(
                     ctrl('('),
                     ctrl(')')
+                        .map_err(|error: Rich<_, _>| match error.found() {
+                            Some(token) if token.kind == TokenKind::Control(',') => Rich::custom(
+                                *error.span(),
+                                "unexpected `,` inside parentheses; arguments are separated by spaces, as in `(f a b)`, and tuples are written with braces, as in `{a, b}`",
+                            ),
+                            _ => error,
+                        })
                         .recover_with(via_parser(end()))
                         .recover_with(skip_then_retry_until(
                             any_ref().ignored(),

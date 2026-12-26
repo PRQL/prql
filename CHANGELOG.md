@@ -435,9 +435,8 @@
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
 - A comma inside parentheses, as in `round(a, 2)`, reports
-  ``unexpected `,` inside parentheses`` with a hint on how calls, pipelines and
-  tuples are written. It previously listed every token that could have followed.
-  (@max-sixty, #6721)
+  ``unexpected `,` inside parentheses`` and says how arguments and tuples are
+  written. It previously reported only ``unexpected ,``. (@max-sixty, #6721)
 
 **Documentation**:
 
