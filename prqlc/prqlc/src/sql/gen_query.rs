@@ -785,7 +785,10 @@ fn replace_nulls(subquery: &SetExpr) -> Option<sql_ast::ReplaceSelectItem> {
     let mut items = Vec::new();
     for item in &subquery.as_select()?.projection {
         match item {
-            SelectItem::ExprWithAlias { expr, alias } if expr.to_string() == "NULL" => {
+            SelectItem::ExprWithAlias {
+                expr: expr @ sql_ast::Expr::Value(value),
+                alias,
+            } if value.value == sql_ast::Value::Null => {
                 items.push(Box::new(sql_ast::ReplaceSelectElement {
                     expr: expr.clone(),
                     column_name: alias.clone(),
