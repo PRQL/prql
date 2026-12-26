@@ -317,10 +317,11 @@ impl Lowerer {
                 let relation = self.lower_relation(expr)?;
 
                 let last_transform = &relation.kind.as_pipeline().unwrap().last().unwrap();
-                let cids = last_transform.as_select().unwrap().clone();
+                let cids = last_transform.as_select().unwrap();
+                let cids =
+                    (instance_columns(&relation.columns).map(|(i, _)| cids[i])).collect_vec();
 
                 log::debug!("lowering inline table, columns = {:?}", relation.columns);
-                let columns = relation.columns.clone();
                 self.table_buffer.push(TableDecl {
                     id: tid,
                     name: None,
@@ -330,13 +331,6 @@ impl Lowerer {
                 // return an instance of this new table
                 let table_ref = self.create_a_table_instance(id, None, tid);
 
-                // the instance has a single column for all that share a name
-                let mut seen = HashSet::new();
-                let cids = zip(cids, columns)
-                    .filter(|(_, col)| {
-                        *col == RelationColumn::Single(None) || seen.insert(col.clone())
-                    })
-                    .map(|(cid, _)| cid);
                 let redirects = zip(cids, table_ref.columns.iter().map(|(_, c)| *c)).collect();
                 self.redirect_mappings(redirects);
 
@@ -524,13 +518,8 @@ impl Lowerer {
         // create instance columns from table columns
         let table = self.table_buffer.iter().find(|t| t.id == tid).unwrap();
 
-        // deduplicate named columns and wildcards, but keep every unnamed
-        // column: each is a distinct value, not a repeat of the previous one
-        let mut seen = HashSet::new();
-        let columns = (table.relation.columns.iter())
-            .filter(|col| matches!(col, RelationColumn::Single(None)) || seen.insert(*col))
-            .cloned()
-            .map(|col| (col, self.cid.gen()))
+        let columns = instance_columns(&table.relation.columns)
+            .map(|(_, col)| (col.clone(), self.cid.gen()))
             .collect_vec();
 
         log::debug!("... columns = {columns:?}");
@@ -1121,6 +1110,15 @@ impl Lowerer {
 
         Ok(cid)
     }
+}
+
+/// The columns of a table that an instance of it has, with their positions in the
+/// table. Named columns and wildcards are deduplicated, but every unnamed column is
+/// kept: each is a distinct value, not a repeat of the previous one.
+fn instance_columns(columns: &[RelationColumn]) -> impl Iterator<Item = (usize, &RelationColumn)> {
+    let mut seen = HashSet::new();
+    (columns.iter().enumerate())
+        .filter(move |(_, col)| matches!(col, RelationColumn::Single(None)) || seen.insert(*col))
 }
 
 /// Attempts to extract column names from an S-String to avoid wildcards when possible
