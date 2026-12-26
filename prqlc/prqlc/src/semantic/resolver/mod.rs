@@ -41,6 +41,10 @@ pub struct Resolver<'a> {
     /// first error aborts the whole resolve and drops the resolver.
     in_flight_tuple_aliases: Vec<Vec<String>>,
 
+    /// Derived group keys hidden from the group's inner pipeline. Remember
+    /// which inputs they shadow so a nested relation can use the same name.
+    hidden_group_keys: Vec<(usize, String)>,
+
     pub id: IdGenerator<usize>,
 }
 
@@ -53,6 +57,7 @@ impl Resolver<'_> {
             in_func_call_name: false,
             in_pipeline_step: false,
             in_flight_tuple_aliases: Vec::new(),
+            hidden_group_keys: Vec::new(),
             id: IdGenerator::new(),
         }
     }

@@ -149,7 +149,24 @@ impl Resolver<'_> {
                     // fold, so lineage and types are inferred
                     self.fold_expr(partition)?
                 };
-                let pipeline = self.fold_by_simulating_eval(pipeline, &partition)?;
+
+                // The partition excludes the keys. A derived key has no input
+                // qualifier, so no single wildcard carries its exclusion.
+                let start = self.hidden_group_keys.len();
+                if let (Some(frame), ExprKind::Tuple(keys)) = (&partition.lineage, &by.kind) {
+                    let wildcards = frame.columns.iter().filter_map(LineageColumn::as_all);
+                    for (input, _) in wildcards {
+                        // `group {b = c}` excludes c, not the output alias b.
+                        for key in keys.iter().filter_map(|key| key.kind.as_ident()) {
+                            if key.path == [NS_THIS] {
+                                self.hidden_group_keys.push((*input, key.name.clone()));
+                            }
+                        }
+                    }
+                }
+                let pipeline = self.fold_by_simulating_eval(pipeline, &partition);
+                self.hidden_group_keys.truncate(start);
+                let pipeline = pipeline?;
 
                 // unpack tbl back out
                 let tbl = *partition.kind.into_transform_call().unwrap().input;
