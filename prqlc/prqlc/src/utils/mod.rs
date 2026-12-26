@@ -111,6 +111,44 @@ pub(crate) fn valid_ident() -> &'static Regex {
     })
 }
 
+/// Runs `f` on a thread with a large stack, and returns its result.
+///
+/// The compiler recurses for each step of a pipeline and each level of an
+/// expression, so a long query needs more stack than the caller might have: a
+/// main thread on Windows has 1 MiB, which debug builds fill in about a dozen
+/// steps. Overflowing it aborts the process.
+pub(crate) fn with_large_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    // The OS only commits the pages that are used, so this mostly costs address
+    // space, which is scarce only on 32-bit targets. It's far more than callers
+    // are likely to have, since it's also the limit for those that have more.
+    const STACK_SIZE: usize = if cfg!(target_pointer_width = "64") {
+        256 * 1024 * 1024
+    } else {
+        32 * 1024 * 1024
+    };
+
+    // There are no threads on wasm
+    if cfg!(target_family = "wasm") {
+        return f();
+    }
+
+    let mut f = Some(f);
+    let result = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("prqlc".to_string())
+            .stack_size(STACK_SIZE)
+            .spawn_scoped(scope, || f.take().map(|f| f()))
+            .ok()
+            .map(|thread| thread.join())
+    });
+    match result {
+        Some(Ok(result)) => result.expect("the thread to be the first to take `f`"),
+        Some(Err(panic)) => std::panic::resume_unwind(panic),
+        // The OS refused another thread, so make do with the current one
+        None => f.take().expect("`f` to be unused without a thread")(),
+    }
+}
+
 fn should_use_color() -> bool {
     match anstream::AutoStream::choice(&stderr()) {
         anstream::ColorChoice::Auto => true,
