@@ -139,6 +139,11 @@
 - A `group` whose only step is `sort`, such as `group a (sort b)`, no longer
   raises an internal compiler error when another transform follows it or when
   its input is itself a transform. (@prql-bot, #6586)
+- `append`, `remove` and `intersect` keep the columns of both relations when a
+  later step selects, reorders or sorts them. The columns of only one could
+  change, which gave an error or values in the wrong column. (@max-sixty, #6731)
+- A query on an s-string returns its columns in the SQL's order. A column that a
+  later step used came first. (@max-sixty, #6731)
 - A literal passed as a transform's input, such as `5 | select a` or
   `from t | derive x 5`, reports `expected a table or query` at the literal. It
   previously gave an internal compiler error with no location. (@prql-bot,
@@ -186,6 +191,9 @@
   later columns through the joined CTE: `x` in
   `join (from u | select {a + 1, b + 1, x}) (==x)` previously compiled to the
   out-of-scope `u.x`. (@prql-bot, #6527)
+- A new column keeps the name it takes from a selected one, as in
+  `select a | derive a = a * 2`. With a `sort` or a later `filter`, it was
+  dropped or returned as `_expr_0`. (@max-sixty, #6736)
 - Joining a pipeline that selects an unnamed expression no longer panics when
   the joined columns are selected implicitly, as in
   `from t | join (from u | select {a + 1, x}) (==x)`; the expression is now

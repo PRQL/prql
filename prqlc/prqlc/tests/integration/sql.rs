@@ -1505,9 +1505,9 @@ join side:left (
         `artists`
     )
     SELECT
-      table_0.artist_id,
       table_0.album_id,
       table_0.title,
+      table_0.artist_id,
       table_1.id,
       table_1.name
     FROM
@@ -1560,7 +1560,7 @@ fn test_rn_ids_are_unique() {
         *,
         ROW_NUMBER() OVER (
           PARTITION BY
-            y_id) AS _expr_1
+            y_id) AS _expr_2
       FROM
         y_orig
     ),
@@ -1573,7 +1573,7 @@ fn test_rn_ids_are_unique() {
       FROM
         table_1
       WHERE
-        _expr_1 <= 2
+        _expr_2 <= 2
     )
     SELECT
       *
@@ -7505,12 +7505,12 @@ fn test_append_select_compute() {
       FROM
         (
           SELECT
+            customer_id,
             invoice_id,
             CASE
               WHEN total < 10 THEN total * 2
               ELSE total
-            END AS _expr_0,
-            customer_id
+            END AS _expr_0
           FROM
             invoices
           LIMIT
@@ -7522,12 +7522,12 @@ fn test_append_select_compute() {
       FROM
         (
           SELECT
+            invoice_line_id,
             invoice_id,
             CASE
               WHEN unit_price < 1 THEN unit_price * 2
               ELSE unit_price
-            END AS unit_price,
-            invoice_line_id
+            END AS unit_price
           FROM
             invoice_items
           LIMIT
@@ -7571,8 +7571,10 @@ fn test_append_select_multiple() {
         (
           SELECT
             customer_id,
+            invoice_id,
             total,
-            invoice_id
+            useless1,
+            useless2
           FROM
             invoices
           LIMIT
@@ -7585,8 +7587,10 @@ fn test_append_select_multiple() {
         (
           SELECT
             employee_id,
+            employee_id + 1 AS _expr_0,
             reports_to,
-            employee_id + 1 AS _expr_0
+            useless3,
+            useless4
           FROM
             employees
           LIMIT
@@ -7595,8 +7599,10 @@ fn test_append_select_multiple() {
     ),
     table_2 AS (
       SELECT
+        customer_id,
+        ROUND(COALESCE(SUM(invoice_id), 0), 1) AS invoice_id,
         ROUND(COALESCE(SUM(total), 0), 1) AS total,
-        ROUND(COALESCE(SUM(invoice_id), 0), 1) AS invoice_id
+        COALESCE(SUM(useless1), 0) AS _expr_2
       FROM
         table_3
       GROUP BY
@@ -7608,7 +7614,9 @@ fn test_append_select_multiple() {
         (
           SELECT
             invoice_id,
-            invoice_line_id
+            invoice_line_id,
+            0 AS _expr_1,
+            useless5
           FROM
             invoice_items
           LIMIT

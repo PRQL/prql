@@ -12,7 +12,6 @@ use crate::ir::rq::{
     Transform,
 };
 use crate::sql::pq::context::RelationAdapter;
-use crate::sql::pq::positional_mapping::compute_positional_mappings;
 use crate::Result;
 
 /// Extract last part of pipeline that is able to "fit" into a single SELECT statement.
@@ -22,7 +21,6 @@ pub(super) fn extract_atomic(
     ctx: &mut AnchorContext,
 ) -> Vec<SqlTransform> {
     let output = ctx.determine_select_columns(&pipeline);
-    let output = ctx.positional_mapping.apply_active_mapping(output);
 
     let (preceding, atomic) = split_off_back(pipeline, output.clone(), ctx);
 
@@ -75,8 +73,6 @@ pub(super) fn split_off_back(
         return (None, Vec::new());
     }
 
-    let mapping_before = compute_positional_mappings(&pipeline, None);
-
     log::debug!("traversing pipeline to obtain columns: {output:?}");
 
     let mut following_transforms: HashSet<String> = HashSet::new();
@@ -91,7 +87,10 @@ pub(super) fn split_off_back(
     let mut curr_pipeline_rev = Vec::new();
     'pipeline: while let Some(transform) = pipeline.pop() {
         // stop if split is needed
-        let split = is_split_required(&transform, &mut following_transforms);
+        let split = is_split_required(&transform, &mut following_transforms)
+            // set operations match columns by position, so their SELECT has to
+            // output exactly the columns of the input, in the same order
+            || transform.is_set_operation() && ctx.determine_select_columns(&pipeline) != output;
         if split {
             log::debug!("split required after {}", transform.as_str());
             log::debug!(".. following={following_transforms:?}");
@@ -180,23 +179,28 @@ pub(super) fn split_off_back(
         None
     } else {
         // drop inputs that were satisfied in current pipeline
-        pipeline.push(SqlTransform::Super(Transform::Select(missing)));
+        let select = if pipeline.last().unwrap().is_set_operation() {
+            ctx.determine_select_columns(&pipeline)
+        } else {
+            missing
+        };
+        pipeline.push(SqlTransform::Super(Transform::Select(select)));
 
         Some(pipeline)
     };
 
     curr_pipeline_rev.reverse();
 
-    // This will compare columns for order sensitive transform and correct it in subsequent relation.
-    let mapping_after = compute_positional_mappings(&curr_pipeline_rev, Some(&inputs_required));
-    for (riid, after) in mapping_after {
-        if let Some((_, before)) = mapping_before.iter().find(|(r, _)| &riid == r) {
-            ctx.positional_mapping
-                .compute_and_store_mapping(before, &after, &riid);
+    (remaining_pipeline, curr_pipeline_rev)
+}
+
+fn contains_any<const C: usize>(set: &HashSet<String>, elements: [&'static str; C]) -> bool {
+    for t in elements {
+        if set.contains(t) {
+            return true;
         }
     }
-
-    (remaining_pipeline, curr_pipeline_rev)
+    false
 }
 
 fn can_materialize(compute: &Compute, inputs_required: &[Requirement]) -> (bool, Complexity) {
@@ -236,6 +240,7 @@ pub(super) fn anchor_split(
     let cols_at_split = preceding_select.as_select().unwrap();
 
     log::debug!("split pipeline, first pipeline output: {cols_at_split:?}");
+    let after_set_operation = (preceding.iter().rev().nth(1)).is_some_and(|t| t.is_set_operation());
 
     // redefine columns of the atomic pipeline
     let mut cid_redirects = HashMap::<CId, CId>::new();
@@ -261,6 +266,14 @@ pub(super) fn anchor_split(
 
         let col = match old_def {
             ColumnDecl::RelationColumn(_, _, RelationColumn::Wildcard) => RelationColumn::Wildcard,
+            // A `*` can't rename a column, so it's read by its own name, if that's free,
+            // and gets the new one here.
+            ColumnDecl::RelationColumn(_, _, RelationColumn::Single(Some(name)))
+                if after_set_operation && used_new_names.insert(name.clone()) =>
+            {
+                ctx.column_names.insert(*old_cid, name.clone());
+                RelationColumn::Single(Some(name.clone()))
+            }
             _ => RelationColumn::Single(new_name),
         };
 
@@ -331,15 +344,6 @@ fn is_split_required(transform: &SqlTransform, following: &mut HashSet<String>) 
         if decl.is_aggregation {
             return false;
         }
-    }
-
-    fn contains_any<const C: usize>(set: &HashSet<String>, elements: [&'static str; C]) -> bool {
-        for t in elements {
-            if set.contains(t) {
-                return true;
-            }
-        }
-        false
     }
 
     let split = match transform {
@@ -496,10 +500,6 @@ impl Requirements {
         self
     }
 
-    pub fn is_selected(&self, id: &CId) -> bool {
-        self.0.iter().any(|r| r.selected && &r.col == id)
-    }
-
     pub fn is_required(&self, id: &CId) -> bool {
         self.0.iter().any(|r| &r.col == id)
     }
@@ -567,7 +567,8 @@ pub(super) fn get_requirements(
             Requirements::from_cids(sorts.iter().map(|s| &s.column))
                 // we only use selected columns in ORDER BY, so the columns can have high complexity
                 .allow_up_to(Complexity::Aggregation)
-                .should_select(true)
+                // ... unless a set operation follows, whose columns are fixed
+                .should_select(!contains_any(following, ["Union", "Except", "Intersect"]))
         }
 
         SqlTransform::Sort(sorts) if !following.contains("Aggregate") => {
@@ -750,5 +751,215 @@ impl PqMapper<RIId, RIId, Transform, Transform> for CidRedirector<'_> {
 
     fn fold_super(&mut self, sup: Transform) -> Result<Transform> {
         self.fold_transform(sup)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    #[test]
+    fn test_append_keeps_columns_of_both_relations() {
+        // the operands match by position, so `select` can't reorder just one
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        append old
+        select {a, b, id}
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        )
+        SELECT
+          a,
+          b,
+          id
+        FROM
+          table_0
+        ");
+    }
+
+    #[test]
+    fn test_append_after_sort_by_unselected_column() {
+        // `a` would be a column that `old` doesn't have
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        sort a
+        take 1
+        select b
+        append (from old | select b)
+        "###).unwrap(), @"
+        SELECT
+          *
+        FROM
+          (
+            SELECT
+              b
+            FROM
+              sales
+            ORDER BY
+              a
+            LIMIT
+              1
+          ) AS table_2
+        UNION ALL
+        SELECT
+          b
+        FROM
+          old
+        ");
+
+        assert_snapshot!(crate::tests::compile(r###"
+        let sorted = (from sales | sort a)
+        from sorted
+        append old
+        filter b > 0
+        "###).unwrap(), @"
+        WITH
+        sorted AS (
+          SELECT
+            *
+          FROM
+            sales
+        ),
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            sorted
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          b > 0
+        ");
+    }
+
+    #[test]
+    fn test_append_after_sort_by_first_key_unselected() {
+        // without `a`, `b` isn't an order that was asked for
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        sort {a, b}
+        select {id, b}
+        append (from old | select {id, b})
+        take 3
+        "###).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            id,
+            b
+          FROM
+            old
+        )
+        SELECT
+          id,
+          b
+        FROM
+          table_1
+        LIMIT
+          3
+        ");
+    }
+
+    #[test]
+    fn test_append_before_column_of_same_name() {
+        // the old `b` can't be renamed within the union's `*`
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        append old
+        select {a, b}
+        derive {b = a + 2}
+        filter a > 0
+        "###).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            *
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        ),
+        table_0 AS (
+          SELECT
+            a,
+            b AS _expr_0,
+            a + 2 AS b
+          FROM
+            table_1
+        )
+        SELECT
+          a,
+          _expr_0,
+          b
+        FROM
+          table_0
+        WHERE
+          a > 0
+        ");
+    }
+
+    #[test]
+    fn test_append_to_s_string() {
+        // referring to `b` doesn't move it ahead of `id`
+        assert_snapshot!(crate::tests::compile(r###"
+        from s"SELECT id, b FROM sales"
+        append old
+        filter b > 0
+        "###).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+        ),
+        table_1 AS (
+          SELECT
+            id,
+            b
+          FROM
+            table_0
+          UNION ALL
+          SELECT
+            *
+          FROM
+            old
+        )
+        SELECT
+          id,
+          b
+        FROM
+          table_1
+        WHERE
+          b > 0
+        ");
     }
 }

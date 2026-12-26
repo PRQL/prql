@@ -408,6 +408,15 @@ impl PqMapper<RelationExpr, RelationExpr, (), ()> for SortingInference<'_> {
                     sorting_from_distinct_on = true;
                     result.push(SqlTransform::Sort(sorting.clone()));
                 }
+
+                // Rows of the bottom relation have only the columns of the SELECT,
+                // so the result cannot be ordered by anything else, nor by the keys
+                // after one that is missing.
+                _ if transform.is_set_operation() => {
+                    let select = result.iter().find_map(|t| t.as_select()).unwrap();
+                    let kept = sorting.iter().take_while(|s| select.contains(&s.column));
+                    sorting.truncate(kept.count());
+                }
                 _ => {}
             }
             result.push(transform)
