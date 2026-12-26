@@ -247,9 +247,18 @@ pub unsafe extern "C" fn result_destroy(res: CompileResult) {
 }
 
 unsafe fn result_into_c_str(result: Result<String, ErrorMessages>) -> CompileResult {
+    // A C string ends at its first NUL, so output containing one (such as a
+    // string literal written with `\u{0}`) can't be returned intact.
+    let result = result.and_then(|output| {
+        CString::new(output).map_err(|_| {
+            ErrorMessages::from(prqlc::Error::new_simple(
+                "output contains a NUL character, which a C string can't represent",
+            ))
+        })
+    });
     match result {
         Ok(output) => CompileResult {
-            output: convert_string(output),
+            output: output.into_raw(),
             messages: ::std::ptr::null_mut(),
             messages_len: 0,
         },
