@@ -47,6 +47,9 @@
   (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
   columns of one input could move ahead of other columns, in an order that
   varied between compiles. (@prql-bot, #6744)
+- Referring to the same `let` value twice in one relation keeps both columns:
+  `let x = 5` followed by `select {a = x, b = x}` compiled to `SELECT 5 AS b`,
+  dropping `a`. (@prql-bot, #6710)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`

@@ -670,4 +670,364 @@ pub(super) mod test {
             .join(", ");
         assert_snapshot!(inputs, @"u -> default_db.employees, u -> default_db.departments");
     }
+
+    #[test]
+    fn test_let_value_referenced_twice() {
+        // Each reference to a `let` value is its own column; both used to share
+        // the declaration's id, so only the last one reached the SQL.
+        assert_snapshot!(crate::tests::compile(r#"
+        let x = 5
+        from t
+        select {a = x, b = x}
+        "#).unwrap(), @"
+        SELECT
+          5 AS a,
+          5 AS b
+        FROM
+          t
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let x = 5
+        from t
+        derive {a = x}
+        derive {b = x}
+        "#).unwrap(), @"
+        SELECT
+          *,
+          5 AS a,
+          5 AS b
+        FROM
+          t
+        ");
+    }
+
+    #[test]
+    fn test_let_value_reuses_column() {
+        // A later transform reuses the column that already holds a `let` value,
+        // rather than evaluating it again after the aggregation removed its
+        // inputs.
+        assert_snapshot!(crate::tests::compile(r#"
+        let day = s"date(ts)"
+        from t
+        group {day} (aggregate {n = count this})
+        sort day
+        "#).unwrap(), @"
+        SELECT
+          date(ts) AS _expr_0,
+          COUNT(*) AS n
+        FROM
+          t
+        GROUP BY
+          date(ts)
+        ORDER BY
+          _expr_0
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let total = s"SUM(v)"
+        from t
+        group {g} (aggregate {a = total})
+        sort {-total}
+        "#).unwrap(), @"
+        SELECT
+          g,
+          SUM(v) AS a
+        FROM
+          t
+        GROUP BY
+          g
+        ORDER BY
+          a DESC
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let rnd = s"RANDOM()"
+        from t
+        derive {a = rnd}
+        sort rnd
+        "#).unwrap(), @"
+        SELECT
+          *,
+          RANDOM() AS a
+        FROM
+          t
+        ORDER BY
+          a
+        ");
+
+        // Selecting or deriving from a `let` group key after the aggregation
+        // refers to the grouped column too.
+        assert_snapshot!(crate::tests::compile(r#"
+        let day = s"date(ts)"
+        from t
+        group {day} (aggregate {n = count this})
+        select {day, n}
+        "#).unwrap(), @"
+        SELECT
+          date(ts),
+          COUNT(*) AS n
+        FROM
+          t
+        GROUP BY
+          date(ts)
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        let day = s"date(ts)"
+        from t
+        group {day} (aggregate {n = count this})
+        derive {d = day}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            date(ts) AS _expr_0,
+            COUNT(*) AS n
+          FROM
+            t
+          GROUP BY
+            date(ts)
+        )
+        SELECT
+          _expr_0,
+          n,
+          _expr_0 AS d
+        FROM
+          table_0
+        ");
+
+        // ...while two output columns from one value stay two columns.
+        assert_snapshot!(crate::tests::compile(r#"
+        let x = 5
+        from t
+        group {g} (aggregate {k = x})
+        derive {m = x}
+        sort x
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            g,
+            5 AS k
+          FROM
+            t
+          GROUP BY
+            g
+        )
+        SELECT
+          g,
+          k,
+          k AS m
+        FROM
+          table_0
+        ORDER BY
+          k
+        ");
+    }
+
+    #[test]
+    fn test_let_value_nested_reference_evaluates_again() {
+        // A reference nested in a larger expression (arithmetic, a filter, a
+        // `take` range, a join condition) evaluates the value again rather
+        // than reading an earlier column, which may no longer hold it.
+        let cases = [
+            // After an `append`, rows from `u` hold 99 in `a`.
+            r#"
+            let x = 2
+            from t
+            select {id, a = x}
+            append (from u | select {id, a = 99})
+            select {id, z = id * x}
+            "#,
+            // A `loop` changes the column on each step.
+            r#"
+            let x = 1
+            from_text format:json '{"columns": ["n"], "data": [[1]]}'
+            select {n, a = x}
+            loop (filter n < 4 | select {n = n + 1, a = a + 1})
+            select {n, z = n + x}
+            "#,
+            // After a right join, `a` is null on rows without a match in `t`.
+            r#"
+            let x = 3
+            from t
+            derive {a = x}
+            join side:right u2 = u (this.id == that.id)
+            filter u2.v > x
+            "#,
+            r#"
+            let z = null
+            from t
+            derive {a = z}
+            filter v != z
+            "#,
+            // Aggregations inside a window, and filters on an aggregated value.
+            r#"
+            let total = (sum s"v")
+            from t
+            group {g} (aggregate {a = total})
+            derive {h = total / 2}
+            "#,
+            r#"
+            let total = (sum s"v")
+            from t
+            group {g} (aggregate {a = total})
+            filter total > 6
+            "#,
+            r#"
+            let rn = row_number s"id"
+            from t
+            derive {r = rn}
+            filter rn == 1
+            "#,
+            // A `take` range still sees the literal.
+            r#"
+            let n = 2
+            from t
+            derive {a = n}
+            sort id
+            take n..3
+            "#,
+        ];
+        let out = cases
+            .iter()
+            .map(|q| crate::tests::compile(q).unwrap_or_else(|e| format!("Error: {e}")))
+            .join("\n---\n");
+        assert_snapshot!(out, @"
+        WITH
+        table_1 AS (
+          SELECT
+            id
+          FROM
+            t
+          UNION ALL
+          SELECT
+            id
+          FROM
+            u
+        )
+        SELECT
+          id,
+          id * 2 AS z
+        FROM
+          table_1
+
+        ---
+        WITH
+        RECURSIVE table_0 AS (
+          SELECT
+            1 AS n),
+        table_1 AS (
+          SELECT
+            n,
+            1 AS _expr_0
+          FROM
+            table_0
+          UNION ALL
+          SELECT
+            n + 1,
+            _expr_0 + 1
+          FROM
+            table_1
+          WHERE
+            n < 4
+        )
+        SELECT
+          n,
+          n + 1 AS z
+        FROM
+          table_1 AS table_2
+
+        ---
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            3 AS a
+          FROM
+            t
+        )
+        SELECT
+          table_0.*,
+          u2.*
+        FROM
+          table_0
+          RIGHT OUTER JOIN u AS u2 ON table_0.id = u2.id
+        WHERE
+          u2.v > 3
+
+        ---
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            NULL AS a
+          FROM
+            t
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          v IS NOT NULL
+
+        ---
+        WITH
+        table_0 AS (
+          SELECT
+            g,
+            COALESCE(SUM(v), 0) AS a
+          FROM
+            t
+          GROUP BY
+            g
+        )
+        SELECT
+          g,
+          a,
+          a / 2 AS h
+        FROM
+          table_0
+
+        ---
+        SELECT
+          g,
+          COALESCE(SUM(v), 0) AS a
+        FROM
+          t
+        GROUP BY
+          g
+        HAVING
+          COALESCE(SUM(v), 0) > 6
+
+        ---
+        WITH
+        table_0 AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER () AS r
+          FROM
+            t
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          r = 1
+
+        ---
+        SELECT
+          *,
+          2 AS a
+        FROM
+          t
+        ORDER BY
+          id
+        LIMIT
+          2 OFFSET 1
+        ");
+    }
 }

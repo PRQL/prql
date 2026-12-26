@@ -170,15 +170,6 @@ nodes:
   - 12
   - 57
   parent: 66
-- id: 62
-  kind: Ident
-  span: [std]
-  ident: !Ident
-  - this
-  - b
-  - a
-  targets:
-  - 12
 - id: 66
   kind: 'TransformCall: Filter'
   span: [std]
@@ -194,19 +185,13 @@ nodes:
   - a
   targets:
   - 26
-  parent: 68
-- id: 68
-  kind: Tuple
-  span: [std]
-  children:
-  - 67
-  parent: 69
+  parent: 4000000159
 - id: 69
   kind: 'TransformCall: Select'
   span: 1:165-238
   children:
   - 66
-  - 68
+  - 4000000159
   parent: 72
 - id: 70
   kind: Ident
@@ -228,12 +213,27 @@ nodes:
   kind: RqOperator
   span: [std]
   targets:
-  - 62
+  - 4000000157
   - 4000000158
   parent: 66
+- id: 4000000157
+  kind: Ident
+  span: [std]
+  ident: !Ident
+  - this
+  - b
+  - a
+  targets:
+  - 12
 - id: 4000000158
   kind: Literal
   span: [std]
+- id: 4000000159
+  kind: Tuple
+  span: [std]
+  children:
+  - 67
+  parent: 69
 ast:
   name: Project
   stmts:
