@@ -1,6 +1,6 @@
 use itertools::Itertools;
 
-use crate::ir::decl::{DeclKind, Module};
+use crate::ir::decl::{Decl, DeclKind, Module};
 use crate::ir::pl;
 use crate::ir::pl::PlFold;
 use crate::pr::{Ty, TyKind, TyTupleField};
@@ -260,13 +260,26 @@ impl pl::PlFold for Resolver<'_> {
                 let exprs = self.fold_exprs(exprs)?;
 
                 // flatten
-                let exprs = exprs
-                    .into_iter()
-                    .flat_map(|e| match e.kind {
-                        pl::ExprKind::Tuple(items) if e.flatten => items,
-                        _ => vec![e],
-                    })
-                    .collect_vec();
+                let mut fields: Vec<(bool, pl::Expr)> = Vec::new();
+                for expr in exprs {
+                    let (in_wildcard, items) = match expr.kind {
+                        // `flatten` items are wildcards of unknown columns
+                        pl::ExprKind::Tuple(items) if expr.flatten => {
+                            (items.iter().any(|i| i.flatten), items)
+                        }
+                        _ => (false, vec![expr]),
+                    };
+                    for item in items {
+                        // A wildcard of unknown columns can't be told apart from the
+                        // columns listed beside it, so don't repeat those.
+                        let is_repeated =
+                            |(w, f): &(bool, _)| (*w || in_wildcard) && is_same_column(f, &item);
+                        if !fields.iter().any(is_repeated) {
+                            fields.push((in_wildcard, item));
+                        }
+                    }
+                }
+                let exprs = fields.into_iter().map(|(_, f)| f).collect();
 
                 pl::Expr {
                     kind: pl::ExprKind::Tuple(exprs),
@@ -408,42 +421,52 @@ impl Resolver<'_> {
         prefix: &[&String],
         module: &Module,
     ) -> Vec<pl::Expr> {
-        Self::ordered_module_columns(id, prefix, module, 0)
+        Self::ordered_module_columns(id, prefix, module)
             .into_iter()
             .map(|(_, field)| field)
             .collect()
     }
 
     /// The fields of `module`, each with the frame position it sorts by.
-    /// `module_order` places a wildcard standing for the whole module.
     fn ordered_module_columns(
         id: &mut IdGenerator<usize>,
         prefix: &[&String],
         module: &Module,
-        module_order: usize,
     ) -> Vec<(usize, pl::Expr)> {
-        if let Some(decl) = module.names.get(NS_INFER) {
-            let wildcard_field = pl::Expr {
-                id: Some(id.gen()),
-                target_id: decl.declared_at,
-                flatten: true,
-                ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
-                ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
-            };
-            return vec![(module_order, wildcard_field)];
-        }
+        // The input that provides this module's wildcard, if there is one. The
+        // wildcard covers all of the input's own columns.
+        let wildcard_input = (module.names.get(NS_INFER)).and_then(|decl| decl.declared_at);
+        let is_covered = |decl: &Decl| {
+            (decl.kind.as_column().zip(wildcard_input))
+                .is_some_and(|(id, input)| *id == input || decl.declared_at == wildcard_input)
+        };
 
         let mut fields = Vec::new();
         for (name, decl) in module.names.iter().sorted_by_key(|(_, d)| d.order) {
             // a column nested here only to shadow the relation's name is not
             // part of the relation's own wildcard expansion
-            if name == NS_SHADOWING_COL {
+            if name == NS_SHADOWING_COL || is_covered(decl) {
                 continue;
             }
             let path = [prefix.to_vec(), vec![name]].concat();
             match &decl.kind {
+                DeclKind::Infer(_) if name == NS_INFER => {
+                    let field = pl::Expr {
+                        id: Some(id.gen()),
+                        target_id: decl.declared_at,
+                        flatten: true,
+                        ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
+                        ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
+                    };
+                    // It takes the position of the first column that it covers.
+                    // Those that have been inferred since have no position.
+                    let order = (module.names.values())
+                        .filter(|d| d.order > 0 && is_covered(d))
+                        .fold(decl.order, |order, d| order.min(d.order));
+                    fields.push((order, None, field));
+                }
                 DeclKind::Module(submodule) => fields.extend(
-                    Self::ordered_module_columns(id, &path, submodule, decl.order)
+                    Self::ordered_module_columns(id, &path, submodule)
                         .into_iter()
                         .map(|(order, field)| (order, Some(name), field)),
                 ),
@@ -551,4 +574,10 @@ fn step_overfills(func: &pl::Func, n_args: usize) -> bool {
         .and_then(|p| p.ty.as_ref())
         .is_some_and(|t| t.is_relation());
     takes_relation_last && n_args >= func.params.len().saturating_sub(func.args.len())
+}
+
+/// True iff both expressions refer to one column of an input, by its name.
+fn is_same_column(a: &pl::Expr, b: &pl::Expr) -> bool {
+    (a.kind.as_ident()).is_some_and(|i| i.path.len() > 1 && Some(i) == b.kind.as_ident())
+        && (a.alias.is_none() && b.alias.is_none())
 }
