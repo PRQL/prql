@@ -842,6 +842,40 @@ mod test {
     }
 
     #[test]
+    fn test_append_after_sort_by_first_key_unselected() {
+        // without `a`, `b` isn't an order that was asked for
+        assert_snapshot!(crate::tests::compile(r###"
+        from sales
+        sort {a, b}
+        select {id, b}
+        append (from old | select {id, b})
+        take 3
+        "###).unwrap(), @"
+        WITH
+        table_1 AS (
+          SELECT
+            id,
+            b
+          FROM
+            sales
+          UNION ALL
+          SELECT
+            id,
+            b
+          FROM
+            old
+        )
+        SELECT
+          id,
+          b
+        FROM
+          table_1
+        LIMIT
+          3
+        ");
+    }
+
+    #[test]
     fn test_append_to_s_string() {
         // referring to `b` doesn't move it ahead of `id`
         assert_snapshot!(crate::tests::compile(r###"
