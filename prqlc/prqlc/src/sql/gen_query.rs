@@ -575,10 +575,24 @@ pub(super) fn translate_query_sstring(
 ) -> Result<sql_ast::Query> {
     let string = translate_sstring(items, ctx)?;
 
-    let re = Regex::new(r"(?i)^SELECT\b").unwrap();
+    let re = Regex::new(r"(?i)^(SELECT|WITH)\b").unwrap();
     let trimmed = string.trim();
 
     if let Some(keyword) = re.find(trimmed) {
+        if keyword.as_str().eq_ignore_ascii_case("WITH") {
+            let statements = sqlparser::parser::Parser::parse_sql(
+                &sqlparser::dialect::GenericDialect {},
+                trimmed,
+            )
+            .map_err(|err| Error::new_simple(format!("invalid table s-string: {err}")))?;
+            return match statements.into_iter().exactly_one() {
+                Ok(sql_ast::Statement::Query(query)) => Ok(*query),
+                _ => Err(Error::new_simple(
+                    "expected a single query in a table s-string".to_string(),
+                )),
+            };
+        }
+
         let rest = trimmed[keyword.end()..].trim_start();
         if !rest.is_empty() {
             return Ok(default_query(sql_ast::SetExpr::Select(Box::new(
@@ -592,10 +606,10 @@ pub(super) fn translate_query_sstring(
         }
     }
 
-    Err(
-        Error::new_simple("s-strings representing a table must start with `SELECT `".to_string())
-            .push_hint("this is a limitation by current compiler implementation"),
+    Err(Error::new_simple(
+        "s-strings representing a table must start with `SELECT` or `WITH`".to_string(),
     )
+    .push_hint("this is a limitation by current compiler implementation"))
 }
 
 pub(super) fn translate_query_operator(
@@ -1037,6 +1051,45 @@ mod test {
     }
 
     #[test]
+    fn test_table_sstring_with_cte() {
+        let sql = crate::tests::compile(
+            r#"
+            from src = s"with vals as (select 1 as n union all select 2) select n from vals"
+            filter src.n > 1
+            "#,
+        )
+        .unwrap();
+        assert_snapshot!(sql, @"
+        WITH
+        table_0 AS (
+          WITH
+          vals AS (
+            SELECT
+              1 AS n
+            UNION ALL
+            SELECT
+              2
+          )
+          SELECT
+            n
+          FROM
+            vals
+        )
+        SELECT
+          n
+        FROM
+          table_0
+        WHERE
+          n > 1
+        ");
+
+        let multiple = r#"from s"WITH t AS (SELECT 1) SELECT * FROM t; SELECT 2""#;
+        assert_snapshot!(crate::tests::compile(multiple).unwrap_err(), @"
+        Error: expected a single query in a table s-string
+        ");
+    }
+
+    #[test]
     fn test_table_sstring_select_without_space() {
         // The character after `SELECT` must be kept when no space follows it.
         let sql = crate::tests::compile(r#"from s"select*from x""#).unwrap();
@@ -1068,7 +1121,7 @@ mod test {
 
         // A bare `SELECT` with nothing after it is still rejected.
         assert_snapshot!(crate::tests::compile(r#"from s"SELECT""#).unwrap_err(), @"
-        Error: s-strings representing a table must start with `SELECT `
+        Error: s-strings representing a table must start with `SELECT` or `WITH`
         ↳ Hint: this is a limitation by current compiler implementation
         ");
     }

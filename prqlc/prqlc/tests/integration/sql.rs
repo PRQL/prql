@@ -3840,7 +3840,7 @@ fn test_bare_s_string_04() {
     assert_snapshot!(compile(r#"
     s"SELECTTfoo"
     "#).unwrap_err(), @"
-    Error: s-strings representing a table must start with `SELECT `
+    Error: s-strings representing a table must start with `SELECT` or `WITH`
     ↳ Hint: this is a limitation by current compiler implementation
     ");
 }
