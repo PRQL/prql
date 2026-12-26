@@ -598,6 +598,8 @@ impl Lowerer {
             }
         };
 
+        let input_lineage = transform_call.input.lineage.clone();
+
         // lower input table
         self.lower_pipeline(*transform_call.input, closure_param)?;
 
@@ -670,6 +672,22 @@ impl Lowerer {
             pl::TransformKind::Append(bottom) => {
                 let mut bottom = self.lower_table_ref(*bottom)?;
                 bottom.prefer_cte = false;
+
+                // Columns are matched by position, so select all those of the top
+                // relation, whatever the following transforms need.
+                let mut top = std::mem::take(&mut self.pipeline);
+                let columns = self.push_select(input_lineage, &mut top)?;
+                separate_repeated_columns(&mut top, &columns, &mut self.cid);
+                self.pipeline = top;
+
+                let mut tables = self.table_buffer.iter_mut();
+                if let Some(rq::Relation {
+                    kind: rq::RelationKind::Pipeline(transforms),
+                    columns,
+                }) = (tables.find(|t| t.id == bottom.source)).map(|t| &mut t.relation)
+                {
+                    separate_repeated_columns(transforms, columns, &mut self.cid);
+                }
 
                 self.pipeline.push(Transform::Append(bottom));
             }
@@ -1196,13 +1214,14 @@ fn try_extract_sql_columns(
         return columns;
     }
 
-    columns
+    // keep the order of the SQL, since `append` matches columns by position
+    sql_columns
         .into_iter()
-        .filter(|column| matches!(column, RelationColumn::Single(_)))
+        .map(|col| RelationColumn::Single(Some(col)))
         .chain(
-            sql_columns
+            columns
                 .into_iter()
-                .map(|col| RelationColumn::Single(Some(col))),
+                .filter(|column| matches!(column, RelationColumn::Single(_))),
         )
         .collect()
 }
@@ -1218,6 +1237,40 @@ fn table_variable_as_scalar(span: Option<Span>) -> Error {
     Error::new_simple("table variable cannot be used as a scalar value")
         .push_hint("use a join instead, or inline the subquery")
         .with_span(span)
+}
+
+/// Gives each repeat of a column in the final Select, as in `select {a, a}`, a
+/// [CId] of its own, so it isn't dropped as redundant. The last one keeps the
+/// original, since that's the one that can be referenced by name.
+///
+/// Beside a wildcard, a repeat is the wildcard's own column, which isn't listed.
+fn separate_repeated_columns(
+    transforms: &mut Vec<Transform>,
+    columns: &[RelationColumn],
+    cid: &mut IdGenerator<CId>,
+) {
+    if columns.contains(&RelationColumn::Wildcard) {
+        return;
+    }
+    let Some(Transform::Select(mut cids)) = transforms.pop() else {
+        unreachable!("a relation always ends with a Select")
+    };
+    for i in 0..cids.len() {
+        if cids[i + 1..].contains(&cids[i]) {
+            let compute = rq::Compute {
+                id: cid.gen(),
+                expr: rq::Expr {
+                    kind: rq::ExprKind::ColumnRef(cids[i]),
+                    span: None,
+                },
+                window: None,
+                is_aggregation: false,
+            };
+            cids[i] = compute.id;
+            transforms.push(Transform::Compute(compute));
+        }
+    }
+    transforms.push(Transform::Select(cids));
 }
 
 fn validate_take_range(range: &Range<rq::Expr>, span: Option<Span>) -> Result<()> {

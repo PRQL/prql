@@ -13,12 +13,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -  FROM
 -    (
 -      SELECT
+-        customer_id,
 -        invoice_id,
 -        CASE
 -          WHEN total < 10 THEN total * 2
 -          ELSE total
--        END AS _expr_0,
--        customer_id
+-        END AS _expr_0
 -      FROM
 -        invoices
 -      LIMIT
@@ -26,12 +26,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -    ) AS table_3
 +  (
 +    SELECT
++      customer_id,
 +      invoice_id,
 +      CASE
 +        WHEN total < 10 THEN total * 2
 +        ELSE total
-+      END AS _expr_0,
-+      customer_id
++      END AS _expr_0
 +    FROM
 +      invoices
 +    LIMIT
@@ -43,12 +43,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -  FROM
 -    (
 -      SELECT
+-        invoice_line_id,
 -        invoice_id,
 -        CASE
 -          WHEN unit_price < 1 THEN unit_price * 2
 -          ELSE unit_price
--        END AS unit_price,
--        invoice_line_id
+-        END AS unit_price
 -      FROM
 -        invoice_items
 -      LIMIT
@@ -56,12 +56,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -    ) AS table_4
 +  (
 +    SELECT
++      invoice_line_id,
 +      invoice_id,
 +      CASE
 +        WHEN unit_price < 1 THEN unit_price * 2
 +        ELSE unit_price
-+      END AS unit_price,
-+      invoice_line_id
++      END AS unit_price
 +    FROM
 +      invoice_items
 +    LIMIT
@@ -85,12 +85,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -  FROM
 -    (
 -      SELECT
+-        customer_id,
 -        invoice_id,
 -        CASE
 -          WHEN total < 10 THEN total * 2
 -          ELSE total
--        END AS _expr_0,
--        customer_id
+-        END AS _expr_0
 -      FROM
 -        invoices
 -      LIMIT
@@ -98,12 +98,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -    ) AS table_3
 +  (
 +    SELECT
++      customer_id,
 +      invoice_id,
 +      CASE
 +        WHEN total < 10 THEN total * 2
 +        ELSE total
-+      END AS _expr_0,
-+      customer_id
++      END AS _expr_0
 +    FROM
 +      invoices
 +    LIMIT
@@ -115,12 +115,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -  FROM
 -    (
 -      SELECT
+-        invoice_line_id,
 -        invoice_id,
 -        CASE
 -          WHEN unit_price < 1 THEN unit_price * 2
 -          ELSE unit_price
--        END AS unit_price,
--        invoice_line_id
+-        END AS unit_price
 -      FROM
 -        invoice_items
 -      LIMIT
@@ -128,12 +128,12 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select_compute.prql
 -    ) AS table_4
 +  (
 +    SELECT
++      invoice_line_id,
 +      invoice_id,
 +      CASE
 +        WHEN unit_price < 1 THEN unit_price * 2
 +        ELSE unit_price
-+      END AS unit_price,
-+      invoice_line_id
++      END AS unit_price
 +    FROM
 +      invoice_items
 +    LIMIT
