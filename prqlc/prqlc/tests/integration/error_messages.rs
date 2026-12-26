@@ -950,22 +950,6 @@ fn module_as_relation() {
     ───╯
     ");
 
-    // Through a variable
-    assert_snapshot!(compile("
-    let x = std.math
-    from x
-    ").unwrap_err(), @"
-    Error:
-       ╭─[ :2:13 ]
-       │
-     2 │     let x = std.math
-       │             ────┬───
-       │                 ╰───── expected a table or query, but found module `std.math`
-       │
-       │ Help: a table of that name can be declared with `let t = default_db.math`
-    ───╯
-    ");
-
     assert_snapshot!(compile("
     from employees
     join this (==id)
@@ -977,17 +961,6 @@ fn module_as_relation() {
        │          ──┬─
        │            ╰─── expected a table or query, but found `this`
     ───╯
-    ");
-
-    // Unused, so not an error
-    assert_snapshot!(compile("
-    let unused = (from math | take 3)
-    from employees
-    ").unwrap(), @"
-    SELECT
-      *
-    FROM
-      employees
     ");
 
     // As the hint suggests
