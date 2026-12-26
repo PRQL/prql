@@ -434,8 +434,9 @@
 - `prqlc fmt` keeps the decimal point on a float with a whole value. It printed
   `1.0 / 2` as `1 / 2`, turning a float division into an integer division.
   (@prql-bot, #6481)
-- The error for a table with an unnamed column says that the column's name might
-  refer to a variable, and how to write either. (@max-sixty, #6728)
+- The error for a table with an unnamed column says how to name the column, and
+  how to refer to a column that shares its name with a variable. (@max-sixty,
+  #6728)
 
 **Documentation**:
 

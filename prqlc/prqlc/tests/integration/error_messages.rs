@@ -1172,10 +1172,10 @@ fn test_non_transform_applied_to_relation() {
 
 #[test]
 fn unnamed_column_from_variable() {
-    // `name` is the variable, so the table has no column of that name. #3853
+    // `city` is the variable, so the table has no column of that name. #3853
     let query =
-        |column| format!("let name = 'a'\nlet foo = (from t | select {{id, {column}}})\nfrom foo");
-    assert_snapshot!(compile(&query("name")).unwrap_err(), @"
+        |column| format!("let city = 'a'\nlet foo = (from t | select {{id, {column}}})\nfrom foo");
+    assert_snapshot!(compile(&query("city")).unwrap_err(), @"
     Error:
        ╭─[ :3:1 ]
        │
@@ -1183,11 +1183,11 @@ fn unnamed_column_from_variable() {
        │ ────┬───
        │     ╰───── This table contains unnamed columns that need to be referenced by name
        │
-       │ Help: the name may have been overridden later in the pipeline, or may refer to a variable; `this.name` refers to a column, and `name = name` names the variable's value
+       │ Help: the name may have been overridden later in the pipeline. Give the column a name, as in `x = a + b`; if a variable shares the column's name, `this.x` refers to the column
     ───╯
     ");
 
     // As the hint suggests
-    compile(&query("this.name")).unwrap();
-    compile(&query("name = name")).unwrap();
+    compile(&query("this.city")).unwrap();
+    compile(&query("x = city")).unwrap();
 }
