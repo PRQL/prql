@@ -87,6 +87,10 @@
 - Window functions after `group {}` keep an earlier `sort`, matching the final
   `ORDER BY` and `take`, rather than compiling to an unordered `OVER ()`.
   (@prql-bot, #6661)
+- A `sort` orders by the column it names, rather than a later column of the same
+  name (`sort a | derive a = 0 - a`). A `take` keeps its order before a `group`,
+  which previously panicked, and the order of a `let` relation no longer refers
+  to a table that isn't in scope after a `join`. (@max-sixty, #6733)
 - Window functions after an `aggregate` no longer order by a column that the
   aggregate removed, which produced invalid SQL. (@prql-bot, #6661)
 - An exclusion such as `select !{a + 1}` or `select !{a, 3}` reports that

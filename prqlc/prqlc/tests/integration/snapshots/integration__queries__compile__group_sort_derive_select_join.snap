@@ -56,4 +56,4 @@ FROM
   table_3
 ORDER BY
   artist_id,
-  new_album_count
+  _expr_0
