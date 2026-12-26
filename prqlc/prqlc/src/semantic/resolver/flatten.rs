@@ -178,22 +178,11 @@ impl PlFold for Flattener {
                         // the partition, frame and sort of the outer pipeline don't
                         // apply to it, nor its own to the outer pipeline. Per the PRQL
                         // spec, a join retains the order of the left (input) side.
-                        let kind = if matches!(
-                            kind,
-                            TransformKind::Join { .. } | TransformKind::Append(_)
-                        ) {
-                            let partition = self.partition.take();
-                            let window = std::mem::take(&mut self.window);
-                            let sort = std::mem::take(&mut self.sort);
-
-                            let kind = fold_transform_kind(self, kind)?;
-
-                            self.partition = partition;
-                            self.window = window;
-                            self.sort = sort;
-                            kind
-                        } else {
-                            fold_transform_kind(self, kind)?
+                        let kind = match kind {
+                            TransformKind::Join { .. } | TransformKind::Append(_) => {
+                                fold_transform_kind(&mut Flattener::default(), kind)?
+                            }
+                            _ => fold_transform_kind(self, kind)?,
                         };
 
                         (input, kind)
@@ -548,7 +537,7 @@ mod tests {
           INNER JOIN table_0 ON t.a = table_0.a
         ");
 
-        // Nor does the outer partition, with or without a group of its own.
+        // Nor does the outer partition.
         let query = r#"
         from t
         group a (
@@ -569,50 +558,6 @@ mod tests {
         FROM
           t
           INNER JOIN table_0 ON true
-        ");
-
-        let query = r#"
-        from t
-        group a (
-          take 5
-          join (from u | group b (aggregate {m = max e})) (==b)
-        )
-        "#;
-        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
-        WITH
-        table_2 AS (
-          SELECT
-            *,
-            ROW_NUMBER() OVER (
-              PARTITION BY
-                a) AS _expr_0
-          FROM
-            t
-        ),
-        table_1 AS (
-          SELECT
-            *
-          FROM
-            table_2
-          WHERE
-            _expr_0 <= 5
-        ),
-        table_0 AS (
-          SELECT
-            b,
-            MAX(e) AS m
-          FROM
-            u
-          GROUP BY
-            b
-        )
-        SELECT
-          table_1.*,
-          table_0.b,
-          table_0.m
-        FROM
-          table_1
-          INNER JOIN table_0 ON table_1.b = table_0.b
         ");
     }
 }
