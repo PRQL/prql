@@ -562,6 +562,9 @@
 
 **Integrations**:
 
+- _Breaking_: In the Rust crates, the token `TokenKind::Interpolation` holds its
+  content as a `Box<str>` rather than a `String`, and has a third field, which
+  maps the content back to the source. (@max-sixty, #6719)
 - The lezer grammar in `grammars/prql-lezer/` now parses the exponent forms the
   compiler accepts: an uppercase `E`, and a sign on a decimal's exponent.
   `1.5e-3` previously parsed as `1.5` minus an identifier `e`, and `1E5` as `1`
