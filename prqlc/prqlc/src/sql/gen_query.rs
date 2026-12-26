@@ -580,6 +580,13 @@ pub(super) fn translate_query_sstring(
 
     if let Some(keyword) = re.find(trimmed) {
         if keyword.as_str().eq_ignore_ascii_case("WITH") {
+            if !ctx.dialect.supports_nested_with() {
+                return Err(Error::new_simple(
+                    "this dialect does not support nested WITH clauses in table s-strings"
+                        .to_string(),
+                ));
+            }
+
             let statements = sqlparser::parser::Parser::parse_sql(
                 &sqlparser::dialect::GenericDialect {},
                 trimmed,
@@ -1087,6 +1094,22 @@ mod test {
         assert_snapshot!(crate::tests::compile(multiple).unwrap_err(), @"
         Error: expected a single query in a table s-string
         ");
+    }
+
+    #[test]
+    fn test_table_sstring_without_nested_with_support() {
+        for target in ["mssql", "oracle", "redshift"] {
+            let prql = format!(
+                r#"prql target:sql.{target}
+                from s"WITH v AS (SELECT 1 AS n) SELECT n FROM v"
+                filter n > 0"#
+            );
+            let err = crate::tests::compile(&prql).unwrap_err();
+            assert!(err.to_string().contains("nested WITH"), "{err}");
+
+            let select = format!("prql target:sql.{target}\nfrom s\"SELECT * FROM t\"");
+            crate::tests::compile(&select).unwrap();
+        }
     }
 
     #[test]
