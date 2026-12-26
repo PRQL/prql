@@ -1067,6 +1067,23 @@ fn test_type_annotation_errors_have_spans() {
 }
 
 #[test]
+fn comma_in_parentheses() {
+    // Calls written as in SQL. https://github.com/PRQL/prql/issues/4150
+    assert_snapshot!(compile(r###"
+    from cse(2024, 1, 5)
+    aggregate { count this }
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:18 ]
+       │
+     2 │     from cse(2024, 1, 5)
+       │                  ┬
+       │                  ╰── unexpected `,` inside parentheses; arguments are separated by spaces, as in `(f a b)`, and tuples are written with braces, as in `{a, b}`
+    ───╯
+    ");
+}
+
+#[test]
 fn test_aliased_function_call_without_parentheses() {
     // `x = sum salary` passes `x = sum` and `salary` as separate arguments,
     // so `salary` lands in the relation param (#648)
