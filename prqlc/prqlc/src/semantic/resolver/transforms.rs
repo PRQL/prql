@@ -1224,7 +1224,8 @@ impl Lineage {
     }
 
     /// Renames the input whose wildcard is in this frame, if the frame contains
-    /// nothing but that wildcard and columns computed under the input's name.
+    /// nothing but that wildcard and columns under the same name that are computed or come
+    /// from another input.
     fn rename_sole_input(&mut self, alias: &str) {
         let Ok(input_id) = (self.columns.iter())
             .filter_map(|c| c.as_all().map(|(input_id, _)| *input_id))
@@ -1239,7 +1240,7 @@ impl Lineage {
                 name, target_id, ..
             } => {
                 name.as_ref().and_then(|n| n.path.first()) == Some(&input.name)
-                    && self.input_of_column(*target_id).is_none()
+                    && self.input_of_column(*target_id) != Some(input_id)
             }
         };
         if !self.columns.iter().all(is_of_input) {
@@ -1841,6 +1842,23 @@ mod tests {
     }
 
     /// The columns of a relation that is expanded keep the order of the frame.
+    #[test]
+    fn test_named_pipeline_renamed_beside_join() {
+        // `d` comes from another input, but goes by the new name as well
+        assert_snapshot!(crate::tests::compile(r###"
+        x = (from t | join u (==id) | select {t.*, u.d})
+        select {y = this}
+        select {y.id, y.d}
+        "###).unwrap(), @"
+        SELECT
+          t.id,
+          u.d
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
+
     #[test]
     fn test_named_pipeline_keeps_order() {
         assert_snapshot!(crate::tests::compile(r###"
