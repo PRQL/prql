@@ -223,6 +223,9 @@ struct Lowerer {
     /// Ids of the columns of subqueries that became table instances. The
     /// instance keeps one of each repeated column, so several can share a [CId].
     instance_columns: HashSet<usize>,
+
+    /// Columns of a subquery's inputs that its table instance doesn't have
+    left_out: HashSet<CId>,
 }
 
 #[derive(Clone, EnumAsInner, Debug)]
@@ -251,6 +254,7 @@ impl Lowerer {
             pipeline: Vec::new(),
             table_buffer: Vec::new(),
             instance_columns: HashSet::new(),
+            left_out: HashSet::new(),
         }
     }
 
@@ -358,15 +362,26 @@ impl Lowerer {
                     .collect();
                 self.redirect_mappings(redirects);
 
-                // The instance is all that the outer pipeline can read, so forget
-                // the columns of the subquery's inputs that it left out
+                // The instance is all that the outer pipeline can read. Where it
+                // left out a column of one of the subquery's inputs, refer to its
+                // column of the same name. If there is none, only keep the column
+                // out of the input's wildcard.
                 for input in &frame.inputs {
-                    if let Some(LoweredTarget::Input(mapping)) =
-                        self.node_mapping.get_mut(&input.id)
-                    {
-                        mapping.retain(|_, (cid, _)| {
-                            table_ref.columns.iter().any(|(_, kept)| kept == cid)
-                        });
+                    let mapping = self.node_mapping.get_mut(&input.id);
+                    let Some(LoweredTarget::Input(mapping)) = mapping else {
+                        continue;
+                    };
+                    for (col, (cid, _)) in mapping {
+                        if table_ref.columns.iter().any(|(_, c)| c == cid) {
+                            continue;
+                        }
+                        let is_named = matches!(col, RelationColumn::Single(Some(_)));
+                        match (table_ref.columns.iter()).find(|(c, _)| is_named && c == col) {
+                            Some((_, same_name)) => *cid = *same_name,
+                            None => {
+                                self.left_out.insert(*cid);
+                            }
+                        }
                     }
                 }
 
@@ -804,7 +819,7 @@ impl Lowerer {
                             input_cols.sort_by_key(|e| e.1 .1);
 
                             for (col, (cid, _)) in input_cols {
-                                if !from_inputs.insert(*cid) {
+                                if self.left_out.contains(cid) || !from_inputs.insert(*cid) {
                                     continue;
                                 }
                                 columns.push((col.clone(), *cid));
@@ -834,6 +849,7 @@ impl Lowerer {
                 .iter()
                 .sorted_by_key(|c| c.1 .1)
                 .map(|(_, (cid, _))| *cid)
+                .filter(|cid| !self.left_out.contains(cid))
                 .collect_vec());
         }
 
@@ -1472,6 +1488,78 @@ mod test {
         FROM
           v
           INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_join_subquery_excludes_one_of_two_same_named_columns() {
+        // `j.id` is the `id` of `t`, since the subquery leaves out that of `u`
+        let query = "
+        from v
+        join j = (from t | join u (==id) | select !{u.id}) (v.z == j.z)
+        select {v.w, j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          v.w,
+          table_0.id
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        let query = "
+        prql target:sql.duckdb
+        from v
+        join j = (from t | join u (==id) | select !{u.id}) (v.z == j.z)
+        select !{j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.* EXCLUDE (id)
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          v.*,
+          table_0.* EXCLUDE (id)
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // the subquery `x` has no `id` that `j.id` could refer to
+        let query = "
+        from j = (from t | join x = (from u | select !{u.id}) (t.id == x.z))
+        select !{j.id}
+        select {j.c}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            u
+        )
+        SELECT
+          table_0.c
+        FROM
+          t
+          INNER JOIN table_0 ON t.id = table_0.z
         ");
     }
 
