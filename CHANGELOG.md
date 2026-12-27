@@ -37,8 +37,8 @@
 **Fixes**:
 
 - A `sort` pushed into a CTE that aliases its column (`a.col AS _expr_0`) no
-  longer orders by `a._expr_0`, a column the table doesn't have.
-  (@prql-bot, #6756)
+  longer orders by `a._expr_0`, a column the table doesn't have. (@prql-bot,
+  #6756)
 - The C bindings report an error when the compiled SQL contains a NUL character
   (from a `\u{0}` escape), rather than returning an empty string with no error.
   (@prql-bot, #6750)
