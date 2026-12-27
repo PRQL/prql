@@ -1069,7 +1069,9 @@ impl Lineage {
                         for excluded in &except_lineage.columns {
                             match excluded {
                                 LineageColumn::Single {
-                                    name: Some(name), ..
+                                    name: Some(name),
+                                    target_id: e_tid,
+                                    ..
                                 } => {
                                     // input_id comes from LineageColumn::All in self.columns,
                                     // which should reference valid inputs in self.inputs.
@@ -1077,7 +1079,16 @@ impl Lineage {
                                     // #5280 (join inside group) - see lowering.rs for the fix pattern.
                                     let input = self.find_input(input_id).unwrap();
                                     let ex_input_name = name.iter().next().unwrap();
-                                    if ex_input_name == &input.name {
+                                    // The inputs of an aliased subquery share its alias, so
+                                    // the name alone doesn't say which input's wildcard
+                                    // covers the column: only the input it resolved to does.
+                                    let shares_name = (self.inputs.iter())
+                                        .filter(|i| i.name == input.name)
+                                        .count()
+                                        > 1;
+                                    if ex_input_name == &input.name
+                                        && (!shares_name || *e_tid == input_id)
+                                    {
                                         except.insert(name.name.clone());
                                     }
                                 }

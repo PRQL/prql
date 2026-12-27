@@ -651,4 +651,77 @@ mod test {
           _expr_1 <= 1
         ");
     }
+
+    #[test]
+    fn test_aliased_join_wildcard_keeps_group_key_of_one_input() {
+        // #6761: a group key is left out only of the wildcard that covers it,
+        // so a key that no wildcard covers is still listed
+        let query = "
+        from j = (from t | select {id, a} | join u (==id))
+        group {j.a} (derive {r = rank j.a})
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.a,
+          t.id,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+
+        let query = "
+        from j = (from t | join u (==id) | select {t.*, u.b})
+        group {j.b} (take 1)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            u.b,
+            t.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                u.b) AS _expr_0
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_0 <= 1
+        ");
+
+        let query = "
+        from j = (from t | join u (==id) | derive {x = 1})
+        group {j.x} (take 1)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            1 AS x,
+            t.*,
+            u.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                1) AS _expr_1
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_1 <= 1
+        ");
+    }
 }
