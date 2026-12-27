@@ -766,12 +766,12 @@ impl Lowerer {
                     target_name,
                 } => {
                     let cid = self.lookup_cid(*target_id, target_name.as_ref())?;
-                    if self.is_merged_repeat(cid, &columns) {
+                    let name = name.as_ref().map(|i| i.name.clone());
+                    let col = RelationColumn::Single(name);
+                    if self.merge_repeat(cid, &col, &mut columns) {
                         continue;
                     }
-
-                    let name = name.as_ref().map(|i| i.name.clone());
-                    columns.push((RelationColumn::Single(name), cid));
+                    columns.push((col, cid));
                 }
                 LineageColumn::All { input_id, except } => {
                     let Some(input) = lineage.find_input(*input_id) else {
@@ -794,7 +794,7 @@ impl Lowerer {
                             input_cols.sort_by_key(|e| e.1 .1);
 
                             for (col, (cid, _)) in input_cols {
-                                if self.is_merged_repeat(*cid, &columns) {
+                                if self.merge_repeat(*cid, col, &mut columns) {
                                     continue;
                                 }
                                 columns.push((col.clone(), *cid));
@@ -816,8 +816,28 @@ impl Lowerer {
     /// Whether `cid` is an instance column that stands for several repeated
     /// relation columns and has already been output. The frame reading the
     /// instance names it once per repeat, but the instance has it only once.
-    fn is_merged_repeat(&self, cid: CId, columns: &[(RelationColumn, CId)]) -> bool {
-        self.merged_cids.contains(&cid) && columns.iter().any(|(_, c)| *c == cid)
+    ///
+    /// The resolver leaves an earlier reference unnamed when a later one
+    /// shadows it, so a named repeat passes its name to the column already
+    /// output.
+    fn merge_repeat(
+        &self,
+        cid: CId,
+        col: &RelationColumn,
+        columns: &mut [(RelationColumn, CId)],
+    ) -> bool {
+        if !self.merged_cids.contains(&cid) {
+            return false;
+        }
+        let Some((existing, _)) = columns.iter_mut().find(|(_, c)| *c == cid) else {
+            return false;
+        };
+        if matches!(existing, RelationColumn::Single(None))
+            && matches!(col, RelationColumn::Single(Some(_)))
+        {
+            *existing = col.clone();
+        }
+        true
     }
 
     fn declare_as_columns(&mut self, exprs: pl::Expr, is_aggregation: bool) -> Result<Vec<CId>> {
@@ -1575,6 +1595,33 @@ mod test {
         FROM
           v
           INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_merged_column_selected_twice_keeps_its_name() {
+        // the resolver leaves the first `z` unnamed, as the second shadows it
+        let query = "
+        let j = (from t | join b = u (==id) | select {t.*, b.*, b.z})
+        from j
+        select {z, a, z}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        j AS (
+          SELECT
+            t.*,
+            b.*,
+            b.z
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          z,
+          a
+        FROM
+          j
         ");
     }
 
