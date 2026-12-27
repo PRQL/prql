@@ -298,8 +298,13 @@ fn option_to_ptr<T>(o: Option<T>) -> *const T {
     }
 }
 
+/// Converts a message field to a C string. A C string ends at its first NUL,
+/// so each NUL is written as `\u{0}`, as the compiler writes it in a literal,
+/// rather than losing the whole message.
 fn convert_string(x: String) -> *const libc::c_char {
-    CString::new(x).unwrap_or_default().into_raw()
+    CString::new(x.replace('\0', "\\u{0}"))
+        .expect("NULs were replaced")
+        .into_raw()
 }
 
 fn convert_span(x: prqlc::Span) -> Span {

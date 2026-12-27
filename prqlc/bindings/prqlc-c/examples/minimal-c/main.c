@@ -67,6 +67,16 @@ int main() {
     return 1;
   result_destroy(res);
 
+  // a NUL in an error message is written as `\u{0}` rather than blanking the
+  // message
+  res = pl_to_rq("{\"name\":\"Project\",\"stmts\":[{\"VarDef\":{"
+                 "\"kind\":\"Main\",\"name\":\"main\",\"value\":"
+                 "{\"Ident\":[\"fo\\u0000o\"]}}}]}");
+  print_result(res);
+  if (res.messages_len == 0 || res.messages[0].reason[0] == '\0')
+    return 1;
+  result_destroy(res);
+
   // intermediate results
   res = prql_to_pl(prql_query);
   print_result(res);
