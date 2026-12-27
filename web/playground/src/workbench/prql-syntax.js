@@ -78,6 +78,10 @@ const def = {
       [/r"[^"]*"/, "string"],
       [/r'[^']*'/, "string"],
 
+      // dates and times; before named-args, which would otherwise claim the
+      // `12:` in `@12:30`
+      [/@(\d|-|\.\d|:|T)+(Z|\+\d\d:?\d\d)?/, "number"],
+
       // named-args
       [/(\w+)\s*:/, { cases: { $1: "key" } }],
 
@@ -93,6 +97,12 @@ const def = {
 
       // delimiters
       [/[()[\]]/, "@brackets"],
+
+      // intervals
+      [
+        /\d[\d_]*(years|months|weeks|days|hours|minutes|seconds|milliseconds|microseconds)\b/,
+        "number",
+      ],
 
       // numbers
       // Follows `number()` and the prefixed-integer parsers in

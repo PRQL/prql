@@ -36,12 +36,9 @@
 
 **Fixes**:
 
-- The book and website syntax highlighters, the playground, and the
-  GtkSourceView and lezer grammars highlight numbers with a signed exponent or a
-  `0x`/`0b`/`0o` prefix, intervals with `_` separators such as `1_0days`, and
-  times with a zone such as `@12:30+05:30` as single literals, as the lexer
-  reads them, and highlight.js treats `r'…'` as a raw string. The Raku grammar
-  parses those intervals and zoned times too. (@prql-bot, #6767)
+- On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
+  `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
+  a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)
 - A joined subquery that selects the wildcards of several of its inputs, or the
   wildcard of an input other than its first, now compiles: such a join failed
   with an internal compiler error, or referenced the subquery's inner table
@@ -107,6 +104,13 @@
   `filter foo | in 5..10` points at the step that turns the relation into a
   value rather than claiming the query doesn't begin with `from`. (@prql-bot,
   #6622)
+- The book and website syntax highlighters and the playground highlight numbers
+  with a signed exponent or a `0x`/`0b`/`0o` prefix, intervals with `_`
+  separators such as `1_0days`, and times with a zone such as `@12:30+05:30` as
+  single literals, as the lexer reads them, and highlight.js treats `r'…'` as a
+  raw string. The lezer and Raku grammars parse those intervals and zoned times
+  too, and the GtkSourceView grammar highlights decimals and intervals that
+  contain `_`. (@prql-bot, #6767)
 - The Kate, nano and Emacs grammars highlight the `append`, `intersect`, `loop`
   and `remove` transforms, and the CodeMirror demo no longer offers `every`,
   `map` or `zip`, which aren't in the standard library, as completions.
