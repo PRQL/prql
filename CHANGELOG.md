@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
+  `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
+  a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)
 - The C API, and the .NET and PHP bindings built on it, now return an error
   message that contains a NUL with the NUL written as `\u{0}`, rather than an
   empty message. (@prql-bot, #6763)
