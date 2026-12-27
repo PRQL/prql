@@ -46,6 +46,14 @@ filter 5years
 
 Query(Pipeline(CallExpression(Identifier,ArgList(TimeUnit))))
 
+# Number with underscores and time unit
+
+filter 1_0days
+
+==>
+
+Query(Pipeline(CallExpression(Identifier,ArgList(TimeUnit))))
+
 # Binary notation
 
 filter 0b1111
