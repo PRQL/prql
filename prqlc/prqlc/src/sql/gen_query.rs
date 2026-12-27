@@ -213,19 +213,18 @@ fn translate_select_pipeline(
         (None, limit.map(expr_of_i64))
     };
 
-    // If we have a FETCH we need to make sure that:
-    // - we have an OFFSET (set to 0)
-    // - we have an ORDER BY, where the dialect requires one alongside `FETCH`
-    //   (see https://stackoverflow.com/a/44919325)
-    if fetch.is_some() {
-        if offset.is_none() {
-            let kind = ExprKind::Literal(Literal::Integer(0));
-            let expr = Expr { kind, span: None };
-            offset = Some(sqlparser::ast::Offset {
-                value: translate_expr(expr, ctx)?.into_ast(),
-                rows: sqlparser::ast::OffsetRows::Rows,
-            })
-        }
+    // If we have a FETCH we need to make sure that we have an OFFSET (set to 0)
+    if fetch.is_some() && offset.is_none() {
+        let kind = ExprKind::Literal(Literal::Integer(0));
+        let expr = Expr { kind, span: None };
+        offset = Some(sqlparser::ast::Offset {
+            value: translate_expr(expr, ctx)?.into_ast(),
+            rows: sqlparser::ast::OffsetRows::Rows,
+        })
+    }
+    // An `OFFSET ... ROWS`, with or without a `FETCH`, needs an ORDER BY where
+    // the dialect requires one (see https://stackoverflow.com/a/44919325)
+    if ctx.dialect.use_fetch() && (fetch.is_some() || offset.is_some()) {
         if order_by.is_empty() && ctx.dialect.fetch_requires_order_by() {
             // When DISTINCT is used, MSSQL requires ORDER BY items to appear
             // in the SELECT list. Use the first column from the projection
