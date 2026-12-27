@@ -332,24 +332,19 @@ impl Lowerer {
 
                 // The instance drops repeated columns (such as the wildcards of
                 // two inputs), so it can be shorter than the relation. Redirect
-                // each relation column to the instance column it was kept as.
-                let instance_cids: HashMap<_, _> = (table_ref.columns.iter())
-                    .filter(|(col, _)| !matches!(col, RelationColumn::Single(None)))
-                    .map(|(col, cid)| (col, *cid))
-                    .collect();
-                let mut unnamed_cids = (table_ref.columns.iter())
-                    .filter(|(col, _)| matches!(col, RelationColumn::Single(None)))
-                    .map(|(_, cid)| *cid);
+                // each relation column to the instance column it was kept as:
+                // the instance keeps the first of each repeated column, in order.
+                let mut instance_cids = table_ref.columns.iter().map(|(_, cid)| *cid);
+                let mut kept = HashMap::new();
                 let redirects = zip(cids, &relation_columns)
-                    .map(|(cid, col)| {
-                        let new = match col {
-                            RelationColumn::Single(None) => unnamed_cids.next(),
-                            _ => instance_cids.get(col).copied(),
-                        };
-                        new.map(|new| (cid, new))
-                            .ok_or_else(|| Error::new_bug(6757))
+                    .map(|(cid, col)| match col {
+                        RelationColumn::Single(None) => (cid, instance_cids.next().unwrap()),
+                        _ => (
+                            cid,
+                            *(kept.entry(col)).or_insert_with(|| instance_cids.next().unwrap()),
+                        ),
                     })
-                    .try_collect()?;
+                    .collect();
                 self.redirect_mappings(redirects);
 
                 table_ref
@@ -1488,6 +1483,66 @@ mod test {
         FROM
           v
           INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+    #[test]
+    fn test_join_subquery_named_column_before_wildcard() {
+        // #6757: `_self` of `b`'s namespace was created by `t.a`, so pointed
+        // to `t` while `j.z` was inferred onto `u`
+        let query = "
+        from v
+        join j = (from t | join b = u (==id) | select {t.a, b.*}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.a,
+            b.*
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_subquery_infers_column_from_last_wildcard() {
+        // A namespace with several wildcards charges an inferred column to the
+        // last of them
+        let query = "
+        from j = (from t | join u (t.id == u.id) | filter u.z > 0)
+        select {j.z}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          u.z
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        WHERE
+          u.z > 0
+        ");
+
+        let query = "
+        from j = (from t | select {id, a} | join u (t.id == u.id) | join v (u.z == v.z) | filter v.w > 0)
+        select {j.w}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          v.w
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+          INNER JOIN v ON u.z = v.z
+        WHERE
+          v.w > 0
         ");
     }
 }
