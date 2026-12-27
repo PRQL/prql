@@ -432,8 +432,9 @@ impl Resolver<'_> {
         };
 
         // A namespace shared by the inputs of an aliased subquery lists each
-        // input's wildcard and named column at its frame position. Inferred
-        // columns (order 0) are covered by the wildcards.
+        // input's wildcard and named column at its frame position. Columns of
+        // order 0 (inferred ones, and those a wildcard leaves out) are
+        // covered by the wildcards.
         let mut fields = Vec::new();
         for (name, decl) in &module.names {
             if name.starts_with(NS_INPUT_WILDCARD) {
@@ -603,6 +604,51 @@ mod test {
         FROM
           t
           INNER JOIN u ON t.id = u.id
+        ");
+    }
+
+    #[test]
+    fn test_aliased_join_wildcard_after_group() {
+        // a group key is left out of each input's wildcard, but the SQL `*`
+        // still includes it, so the key isn't listed again
+        let query = "
+        from j = (from t | join u (==id))
+        group {j.id} (derive {r = rank j.id})
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.*,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+
+        let query = "
+        from j = (from t | join u (==id))
+        group {j.id} (take 1)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                u.id) AS _expr_1
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_1 <= 1
         ");
     }
 }
