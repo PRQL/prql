@@ -70,12 +70,21 @@ int main() {
   // intermediate results
   res = prql_to_pl(prql_query);
   print_result(res);
+  if (res.messages_len != 0)
+    return 1;
 
   res2 = pl_to_rq(res.output);
   result_destroy(res);
-
   print_result(res2);
+  if (res2.messages_len != 0)
+    return 1;
+
+  res = rq_to_sql(res2.output, NULL);
   result_destroy(res2);
+  print_result(res);
+  if (res.messages_len != 0)
+    return 1;
+  result_destroy(res);
 
   return 0;
 }
