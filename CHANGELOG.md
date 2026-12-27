@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- A relation that repeats a column, such as two wildcards or a named column
+  repeating another input's, no longer has that column output twice when it is
+  read through a `let` or a joined subquery. (@prql-bot, #6768)
 - A joined subquery that selects the wildcards of several of its inputs, or the
   wildcard of an input other than its first, now compiles: such a join failed
   with an internal compiler error, or referenced the subquery's inner table
