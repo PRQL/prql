@@ -1142,7 +1142,10 @@ impl Lineage {
 
         // special case: an ref that should be inlined because this node
         // might not exist in the resulting AST
-        if let Some(target_id) = expr.target_id.filter(|_| inline_refs) {
+        // A column ref that the expansion of an aliased subquery's namespace
+        // wrote also refers to the subquery's column as it is, so that a
+        // wildcard of the same subquery doesn't output that column again.
+        if let Some(target_id) = expr.target_id.filter(|_| inline_refs || expr.from_wildcard) {
             let ident = expr.kind.as_ident().unwrap().clone().pop_front().1.unwrap();
             let input = &self.find_input(target_id);
 

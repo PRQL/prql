@@ -467,6 +467,7 @@ impl Resolver<'_> {
                     let field = pl::Expr {
                         id: Some(id.gen()),
                         target_id: Some(*target_id),
+                        from_wildcard: has_wildcard,
                         ..pl::Expr::new(pl::Ident::from_path(path))
                     };
                     fields.push((decl.order, None, field));
@@ -720,6 +721,131 @@ mod test {
           table_0
         WHERE
           _expr_1 <= 1
+        ");
+    }
+
+    #[test]
+    fn test_joined_aliased_join_wildcard_lists_each_column_once() {
+        // a joined subquery is one table instance, so its inputs' wildcards
+        // are all the instance's `*`
+        let query = "
+        from v
+        join j = (from t | join u (==id)) (v.z == j.z)
+        select {v.w, j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          v.w,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // a column that the subquery excludes isn't read from its input table
+        let query = "
+        from v
+        join j = (from t | select !{t.b} | join u (==id)) (v.z == j.z)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // `j.id` written by the expansion is the instance's `id`, which the
+        // instance's `*` already includes
+        let query = "
+        from v
+        join j = (from t | select {id, a} | join u (==id)) (v.z == j.z)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            t.a,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // ...while a `j.id` the query writes is output again
+        let query = "
+        from v
+        join j = (from t | select {id, a} | join u (==id)) (v.z == j.z)
+        select {j.*, j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            t.a,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          table_0.*,
+          table_0.id
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // `j` has one `id`, from `t`
+        let query = "
+        from v
+        join j = (from t | join u (==id) | select !{u.id}) (v.z == j.z)
+        select {v.w, j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          v.w,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
         ");
     }
 }
