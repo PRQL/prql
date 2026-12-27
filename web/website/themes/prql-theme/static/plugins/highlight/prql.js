@@ -146,7 +146,7 @@ const formatting = function (hljs) {
       {
         // date
         scope: "string",
-        match: /@(\d*|-|\.\d|:|T)+Z?/,
+        match: /@(\d*|-|\.\d|:|T)+(Z|\+\d\d:?\d\d)?/,
         relevance: 10,
       },
       {
@@ -154,7 +154,7 @@ const formatting = function (hljs) {
         scope: "string",
         // Add more as needed
         match:
-          /\d+(years|months|weeks|days|hours|minutes|seconds|milliseconds|microseconds)/,
+          /\b\d[\d_]*(years|months|weeks|days|hours|minutes|seconds|milliseconds|microseconds)/,
         relevance: 10,
       },
       {
@@ -168,6 +168,14 @@ const formatting = function (hljs) {
           {
             begin: 'r"',
             end: '"',
+          },
+          {
+            begin: "r'''",
+            end: "'''",
+          },
+          {
+            begin: "r'",
+            end: "'",
           },
         ],
       },
@@ -261,26 +269,12 @@ const formatting = function (hljs) {
       },
       {
         scope: "number",
-        // Regex explanation:
-        // 1. `\b`: asserts a word boundary. This ensures that the pattern matches numbers that are distinct words or at the boundaries of words.
-        // 2. `(\d[_\d]*(e|E)\d[_\d]*)`: This is the first alternative in the main group and matches numbers in scientific notation:
-        //     - `\d`: matches a digit (0-9).
-        //     - `[_\d]*`: matches zero or more underscores or digits, representing the numbers before the `e` in scientific notation.
-        //     - `(e|E)`: matches the letter 'e' or 'E' for scientific notation.
-        //     - `\d`: matches a digit (0-9), the beginning of the exponent.
-        //     - `[_\d]*`: matches zero or more underscores or digits, representing the numbers after the `e` in scientific notation.
-        // 3. `(\d[_\d]*|(\d\.[\d_]*\d))`: This is the second alternative in the main group and matches standard numbers without the scientific notation:
-        //     - `\d[_\d]*`: matches a sequence starting with a digit and followed by zero or more digits or underscores.
-        //     - `|`: OR
-        //     - `(\d\.[\d_]*\d)`: matches numbers with a decimal point:
-        //         - `\d`: matches the digit(s) before the decimal point.
-        //         - `\.`: matches the decimal point.
-        //         - `[\d_]*\d`: matches digits after the decimal point, ensuring the sequence ends in a digit and not a trailing underscore.
-        // 4. `(\.[\d_]+)`: This is the third alternative in the main group:
-        //     - `\.`: matches a literal dot, so this alternative captures numbers that begin with a decimal point.
-        //     - `[\d_]+`: matches one or more digits or underscores, for the sequence after the initial dot.
+        // Follows `number()` and the prefixed-integer parsers in
+        // `prqlc/prqlc-parser/src/lexer/mod.rs`: `0x`, `0b` and `0o` integers,
+        // and decimals with `_` separators and an optional signed exponent. The
+        // language is `case_insensitive`, so `[a-f]` and `e` cover upper case.
         match:
-          /\b((\d[_\d]*(e|E)\d[_\d]*)|(\d[_\d]*|(\d\.[\d_]*\d))|(\.[\d_]+))/,
+          /\b(0x[\da-f_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*(\.\d[\d_]*)?(e[+-]?\d+)?)\b/,
         relevance: 10,
       },
       {
