@@ -36,6 +36,11 @@
 
 **Fixes**:
 
+- A relation that repeats a column, such as two wildcards or a named column
+  repeating another input's, no longer has that column output twice when it is
+  read through a `let` or a joined subquery. A wildcard over a joined subquery
+  that excludes a column, as in `select !{t.b}`, no longer adds that column from
+  the subquery's input table. (@prql-bot, #6768)
 - On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
   `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
   a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)
