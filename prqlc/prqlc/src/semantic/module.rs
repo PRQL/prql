@@ -259,7 +259,16 @@ impl Module {
                         namespace.redirects.push(Ident::from_name(input_name));
 
                         log::trace!("find_input_by_name {input_name} {:#?}", lineage.inputs);
-                        let input = lineage.find_input_by_name(input_name).unwrap();
+                        // A wildcard names its own input. Several inputs can
+                        // share a name (a subquery's inputs all take its
+                        // alias), and the first of them might contribute no
+                        // column here.
+                        let input = match column {
+                            LineageColumn::All { input_id, .. } => lineage.find_input(*input_id),
+                            LineageColumn::Single { .. } => None,
+                        }
+                        .or_else(|| lineage.find_input_by_name(input_name))
+                        .unwrap();
                         // Order the input among the frame's columns, at the
                         // position of its first column. Its position among
                         // the inputs would share numbers with the columns,
@@ -315,7 +324,10 @@ impl Module {
                             order: col_index + 1,
                             ..Default::default()
                         };
-                        ns.names.insert(NS_INFER.to_string(), decl);
+                        // With several wildcards in one namespace, an inferred
+                        // column is charged to the first, matching the input
+                        // that the namespace's `_self` instance points to.
+                        ns.names.entry(NS_INFER.to_string()).or_insert(decl);
                     }
                 }
                 LineageColumn::Single {
