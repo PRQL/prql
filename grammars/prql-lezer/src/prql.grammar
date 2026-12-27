@@ -146,11 +146,15 @@ LambdaParam { identPart TypeDefinition? (":" expression)? }
 
 @tokens {
   date { @digit+ "-" @digit+ "-" @digit+ }
-  time { @digit+ ":" @digit+ (":" @digit+ ("." @digit+)?)? }
+  // The zone is `Z` or a sign and four digits with an optional colon, as in
+  // `time_inner()` in `prqlc/prqlc-parser/src/lexer/mod.rs`, which allows it on
+  // a time alone as well as after a date.
+  time { @digit+ ":" @digit+ (":" @digit+ ("." @digit+)?)? ("Z" | ("-" | "+") @digit @digit ":"? @digit @digit)? }
   // We can't seem to set the number of digits, so this will allow any
   // combination of digits & hyphens.
-  DateTime { "@" (date | time | date "T" time ("Z" | ("-" | "+") @digit+ ":" @digit+)?) }
-  TimeUnit { @digit+ ("years" | "months" | "weeks" | "days" | "hours" | "minutes" | "seconds" | "milliseconds" | "microseconds") }
+  DateTime { "@" (date | time | date "T" time) }
+  // Underscores may separate the digits, as `parse_integer()` allows.
+  TimeUnit { @digit (@digit | "_")* ("years" | "months" | "weeks" | "days" | "hours" | "minutes" | "seconds" | "milliseconds" | "microseconds") }
   identifierChar { @asciiLetter | $[_\u{a1}-\u{10ffff}] }
   identPart { identifierChar (identifierChar | "_" | @digit)* }
 

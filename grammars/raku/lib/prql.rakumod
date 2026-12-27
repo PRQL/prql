@@ -238,14 +238,25 @@ grammar PRQL {
     token date-time {
         '@'
         (
-        | <date> 'T' <time> ['Z' | ['-' | '+'] \d+ ':' \d+]?
+        | <date> 'T' <time> <.timezone>?
         | <date>
-        | <time>
+        | <time> <.timezone>?
         )
     }
 
+    # As in the compiler's lexer: `Z`, or a sign and two-digit hours and
+    # minutes with an optional colon (`+05:30` or `+0530`). The lexer accepts
+    # it after any time, not only after `date T`. Non-capturing, so the zone
+    # doesn't add a node next to `date` and `time`.
+    token timezone {
+        | 'Z'
+        | ['+' | '-'] \d ** 2 ':'? \d ** 2
+    }
+
+    # The lexer allows `_` between the digits of an interval (`1_000days`),
+    # as it does in an integer.
     token time-unit {
-        $<number>=\d+
+        $<number>=[\d [\d | '_']*]
         <dimension>
     }
 

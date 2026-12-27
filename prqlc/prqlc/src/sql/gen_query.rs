@@ -213,40 +213,41 @@ fn translate_select_pipeline(
         (None, limit.map(expr_of_i64))
     };
 
-    // If we have a FETCH we need to make sure that:
-    // - we have an OFFSET (set to 0)
-    // - we have an ORDER BY, where the dialect requires one alongside `FETCH`
-    //   (see https://stackoverflow.com/a/44919325)
-    if fetch.is_some() {
-        if offset.is_none() {
-            let kind = ExprKind::Literal(Literal::Integer(0));
-            let expr = Expr { kind, span: None };
-            offset = Some(sqlparser::ast::Offset {
-                value: translate_expr(expr, ctx)?.into_ast(),
-                rows: sqlparser::ast::OffsetRows::Rows,
-            })
-        }
-        if order_by.is_empty() && ctx.dialect.fetch_requires_order_by() {
-            // When DISTINCT is used, MSSQL requires ORDER BY items to appear
-            // in the SELECT list. Use the first column from the projection
-            // instead of (SELECT NULL).
-            let order_expr = is_distinct
-                .then(|| first_expr_from_projection(&projection))
-                .flatten()
-                .unwrap_or_else(|| {
-                    sql_ast::Expr::Value(
-                        sql_ast::Value::Placeholder("(SELECT NULL)".to_string()).into(),
-                    )
-                });
-            order_by.push(sql_ast::OrderByExpr {
-                expr: order_expr,
-                options: sqlparser::ast::OrderByOptions {
-                    sort: None,
-                    nulls_first: None,
-                },
-                with_fill: None,
+    // If we have a FETCH we need to make sure that we have an OFFSET (set to 0)
+    if fetch.is_some() && offset.is_none() {
+        let kind = ExprKind::Literal(Literal::Integer(0));
+        let expr = Expr { kind, span: None };
+        offset = Some(sqlparser::ast::Offset {
+            value: translate_expr(expr, ctx)?.into_ast(),
+            rows: sqlparser::ast::OffsetRows::Rows,
+        })
+    }
+    // An `OFFSET ... ROWS`, with or without a `FETCH`, needs an ORDER BY where
+    // the dialect requires one (see https://stackoverflow.com/a/44919325)
+    if ctx.dialect.use_fetch()
+        && offset.is_some()
+        && order_by.is_empty()
+        && ctx.dialect.fetch_requires_order_by()
+    {
+        // When DISTINCT is used, MSSQL requires ORDER BY items to appear
+        // in the SELECT list. Use the first column from the projection
+        // instead of (SELECT NULL).
+        let order_expr = is_distinct
+            .then(|| first_expr_from_projection(&projection))
+            .flatten()
+            .unwrap_or_else(|| {
+                sql_ast::Expr::Value(
+                    sql_ast::Value::Placeholder("(SELECT NULL)".to_string()).into(),
+                )
             });
-        }
+        order_by.push(sql_ast::OrderByExpr {
+            expr: order_expr,
+            options: sqlparser::ast::OrderByOptions {
+                sort: None,
+                nulls_first: None,
+            },
+            with_fill: None,
+        });
     }
 
     ctx.pop_query();
