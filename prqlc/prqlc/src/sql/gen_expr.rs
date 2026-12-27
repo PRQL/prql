@@ -947,13 +947,6 @@ pub(super) fn translate_cid(cid: rq::CId, ctx: &mut Context) -> Result<ExprOrSou
         // translate into ident
         let column_decl = &&ctx.anchor.column_decls[&cid];
 
-        let table_name = if let ColumnDecl::RelationColumn(riid, _, _) = column_decl {
-            let t = &ctx.anchor.relation_instances[riid];
-            Some(t.table_ref.name.clone().unwrap())
-        } else {
-            None
-        };
-
         let column = match &column_decl {
             ColumnDecl::RelationColumn(_, _, rq::RelationColumn::Wildcard) => {
                 translate_star(ctx, None)?
@@ -963,6 +956,21 @@ pub(super) fn translate_cid(cid: rq::CId, ctx: &mut Context) -> Result<ExprOrSou
                 let name = ctx.anchor.column_names.get(&cid).cloned();
                 name.expect("name of this column has not been to be set before generating SQL")
             }
+        };
+
+        // A relation column keeps its table qualifier only under its own
+        // name. Once the projection aliases it (`a.col AS _expr_0`), the
+        // alias exists only in this query's output, so `a._expr_0` would
+        // reference a column the table doesn't have.
+        let table_name = match column_decl {
+            ColumnDecl::RelationColumn(riid, _, col) => match col {
+                rq::RelationColumn::Single(Some(name)) if *name != column => None,
+                _ => {
+                    let t = &ctx.anchor.relation_instances[riid];
+                    Some(t.table_ref.name.clone().unwrap())
+                }
+            },
+            ColumnDecl::Compute(_) => None,
         };
 
         let ident = translate_ident(table_name.map(Ident::from_name), Some(column), ctx);

@@ -1769,7 +1769,8 @@ fn test_sorts_02() {
 
 #[test]
 fn test_sorts_03() {
-    // TODO: this is invalid SQL: a._expr_0 does not exist
+    // The sort column is aliased in the CTE, so ORDER BY references the alias
+    // unqualified; `a._expr_0` doesn't exist.
     assert_snapshot!((compile(r#"
     from a
     join b side:left (==col)
@@ -1788,7 +1789,7 @@ fn test_sorts_03() {
         a
         LEFT OUTER JOIN b ON a.col = b.col
       ORDER BY
-        a._expr_0
+        _expr_0
       LIMIT
         5
     )
