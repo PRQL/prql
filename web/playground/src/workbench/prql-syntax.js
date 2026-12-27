@@ -78,12 +78,17 @@ const def = {
       [/r"[^"]*"/, "string"],
       [/r'[^']*'/, "string"],
 
+      // dates and times; before named-args, which would otherwise claim the
+      // `12:` in `@12:30`
+      [/@(\d|-|\.\d|:|T)+(Z|\+\d\d:?\d\d)?/, "number"],
+
       // named-args
       [/(\w+)\s*:/, { cases: { $1: "key" } }],
 
-      // identifiers and keywords
+      // identifiers and keywords; upper case too, so the digits in `Q1` aren't
+      // read as a number
       [
-        /[a-z_$][\w$]*/,
+        /[a-zA-Z_$][\w$]*/,
         { cases: { "@keywords": "keyword", "@default": "identifier" } },
       ],
 
@@ -93,16 +98,24 @@ const def = {
       // delimiters
       [/[()[\]]/, "@brackets"],
 
+      // intervals
+      [
+        /\d[\d_]*(years|months|weeks|days|hours|minutes|seconds|milliseconds|microseconds)\b/,
+        "number",
+      ],
+
       // numbers
-      // Slightly modified from https://stackoverflow.com/a/23872060/3064736;
-      // it requires a number after a decimal point, so ranges appear as
-      // ranges.
-      // We disallow a leading word character, so that we don't highlight
-      // a number in `foo_1`,
-      // We allow underscores, a bit more liberally than PRQL, which doesn't
-      // allow them at the start or end (but that's difficult to express with
-      // regex; contributions welcome).
-      [/[+-]?[^\w](([\d_]+(\.[\d_]+)?)|(\.[\d_]+))/, "number"],
+      // Follows `number()` and the prefixed-integer parsers in
+      // `prqlc/prqlc-parser/src/lexer/mod.rs`: `0x`, `0b` and `0o` integers,
+      // and decimals with `_` separators and an optional signed exponent. A
+      // decimal point needs a digit after it, so ranges like `1..5` stay
+      // ranges. Identifiers are matched first, so `foo_1` and `x1e5` aren't
+      // numbers. Underscores are allowed a bit more liberally than PRQL, which
+      // doesn't allow them at the end.
+      [
+        /\b(0x[\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?)\b/,
+        "number",
+      ],
 
       // double-quoted strings
       [/"([^"\\]|\\.)*$/, "string.invalid"], // non-terminated string

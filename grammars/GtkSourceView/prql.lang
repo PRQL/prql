@@ -80,7 +80,7 @@
     </context>
 
     <context id="number-literals" style-ref="floating-point">
-      <match>(?&lt;![\w\.])(([0-9]+\.[0-9]*|\.[0-9]+)([Ee][\+\-]?[0-9]*)?|([0-9]+[Ee][\+\-]?[0-9]*))(?![\w\.])</match>
+      <match>(?&lt;![\w\.])(([0-9][0-9_]*\.[0-9_]*|\.[0-9][0-9_]*)([Ee][\+\-]?[0-9]*)?|([0-9][0-9_]*[Ee][\+\-]?[0-9]*))(?![\w\.])</match>
     </context>
 
     <context id="null" style-ref="decimal">
@@ -206,7 +206,7 @@
     <define-regex id="identifier" extended="true">
       (?&gt; (?: _ | \%{def:unicode-xid-start} ) \%{def:unicode-xid-continue}* )
     </define-regex>
-    <define-regex id="number">[1-9][0-9]*</define-regex>
+    <define-regex id="number">[0-9][0-9_]*</define-regex>
 
     <!-- https://prql-lang.org/book/reference/syntax/strings.html -->
     <context id="escaped-char" style-ref="escaped-char" extend-parent="true">
