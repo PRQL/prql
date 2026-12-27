@@ -157,8 +157,10 @@
 
         <!-- Dates and times (@2020-01-01, @08:30, @2020-01-01T10:00+05:30) and
              intervals (5days, 1_0days) come before Number, whose suffix check
-             would flag the parts after a leading zero, or the unit, as errors. -->
-        <RegExpr attribute="DateTime" context="#stay" String="@[0-9]{2,4}[-:0-9T.Z+]*" />
+             would flag the parts after a leading zero, or the unit, as errors.
+             A `.` counts only before a digit, so `..` in a date range stays an
+             operator. -->
+        <RegExpr attribute="DateTime" context="#stay" String="@[0-9]{2,4}(?:[-:0-9TZ+]|\.[0-9])*" />
         <RegExpr attribute="Interval" context="#stay" String="&beforeDigit;&digitPart;(?:microseconds|milliseconds|seconds|minutes|hours|days|weeks|months|years)\b" />
         <IncludeRules context="Number" />
         <IncludeRules context="StringVariants" />
