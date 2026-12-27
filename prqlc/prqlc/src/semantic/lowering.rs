@@ -219,6 +219,11 @@ struct Lowerer {
 
     /// A buffer to be added into query tables
     table_buffer: Vec<TableDecl>,
+
+    /// Columns of table instances that each stand for several repeated columns
+    /// of their relation (such as the wildcards of two inputs), which the
+    /// instance kept only once.
+    merged_cids: HashSet<CId>,
 }
 
 #[derive(Clone, EnumAsInner, Debug)]
@@ -246,6 +251,7 @@ impl Lowerer {
             window: None,
             pipeline: Vec::new(),
             table_buffer: Vec::new(),
+            merged_cids: HashSet::new(),
         }
     }
 
@@ -534,11 +540,26 @@ impl Lowerer {
         // deduplicate named columns and wildcards, but keep every unnamed
         // column: each is a distinct value, not a repeat of the previous one
         let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
         let columns = (table.relation.columns.iter())
-            .filter(|col| matches!(col, RelationColumn::Single(None)) || seen.insert(*col))
+            .filter(|col| {
+                if matches!(col, RelationColumn::Single(None)) || seen.insert(*col) {
+                    return true;
+                }
+                repeated.insert(*col);
+                false
+            })
             .cloned()
             .map(|col| (col, self.cid.gen()))
             .collect_vec();
+
+        // the frame reading this instance can still name a merged column once
+        // for each repeat; `push_select` outputs it only once
+        let merged = (columns.iter())
+            .filter(|(col, _)| repeated.contains(col))
+            .map(|(_, cid)| *cid)
+            .collect_vec();
+        self.merged_cids.extend(merged);
 
         log::debug!("... columns = {columns:?}");
 
@@ -745,6 +766,9 @@ impl Lowerer {
                     target_name,
                 } => {
                     let cid = self.lookup_cid(*target_id, target_name.as_ref())?;
+                    if self.is_merged_repeat(cid, &columns) {
+                        continue;
+                    }
 
                     let name = name.as_ref().map(|i| i.name.clone());
                     columns.push((RelationColumn::Single(name), cid));
@@ -770,6 +794,9 @@ impl Lowerer {
                             input_cols.sort_by_key(|e| e.1 .1);
 
                             for (col, (cid, _)) in input_cols {
+                                if self.is_merged_repeat(*cid, &columns) {
+                                    continue;
+                                }
                                 columns.push((col.clone(), *cid));
                             }
                         }
@@ -784,6 +811,13 @@ impl Lowerer {
         transforms.push(Transform::Select(cids));
 
         Ok(cols)
+    }
+
+    /// Whether `cid` is an instance column that stands for several repeated
+    /// relation columns and has already been output. The frame reading the
+    /// instance names it once per repeat, but the instance has it only once.
+    fn is_merged_repeat(&self, cid: CId, columns: &[(RelationColumn, CId)]) -> bool {
+        self.merged_cids.contains(&cid) && columns.iter().any(|(_, c)| *c == cid)
     }
 
     fn declare_as_columns(&mut self, exprs: pl::Expr, is_aggregation: bool) -> Result<Vec<CId>> {
@@ -1435,6 +1469,128 @@ mod test {
         FROM
           v
           INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_let_with_repeated_wildcards_on_duckdb() {
+        // #6766: the instance of `j` keeps one of its repeated columns, but the
+        // frame reading it still named each repeat, so DuckDB output `j`'s
+        // columns twice
+        let query = "
+        prql target:sql.duckdb
+        let j = (from t | join b = u (==id) | select {t.*, b.*, b.z})
+        from j
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        j AS (
+          SELECT
+            t.*,
+            b.*,
+            b.z
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          *
+        FROM
+          j
+        ");
+    }
+
+    #[test]
+    fn test_join_subquery_with_repeated_wildcards_on_duckdb() {
+        // #6766
+        let query = "
+        prql target:sql.duckdb
+        from v
+        join j = (from t | join b = u (==id) | select {t.*, b.*, b.z}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            b.*,
+            b.z
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_join_subquery_with_column_merged_into_wildcard() {
+        // #6766: `t.id` and the `id` of `b.*` are one column of the instance,
+        // which the outer select output again before `table_0.*`
+        let query = "
+        from v
+        join j = (from t | join b = u (==id) | select {t.id, b.*}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            b.*
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        let query = "
+        from v
+        join j = (from t | select {id, a} | join b = u (==id)) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            t.a,
+            b.*
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_column_after_wildcard_is_kept() {
+        // a column repeated by the query itself, not merged by an instance
+        let query = "
+        from t
+        select {t.*, a}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          *,
+          a
+        FROM
+          t
         ");
     }
 
