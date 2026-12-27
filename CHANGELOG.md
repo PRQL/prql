@@ -114,6 +114,9 @@
   raw string. The lezer and Raku grammars parse those intervals and zoned times
   too, and the GtkSourceView grammar highlights decimals and intervals that
   contain `_`. (@prql-bot, #6767)
+- The Kate grammar highlights dates, times and intervals such as `@2020-01-01`,
+  `@08:30` and `5days` as single literals rather than marking parts of them as
+  errors. (@prql-bot, #6769)
 - The Kate, nano and Emacs grammars highlight the `append`, `intersect`, `loop`
   and `remove` transforms, and the CodeMirror demo no longer offers `every`,
   `map` or `zip`, which aren't in the standard library, as completions.
