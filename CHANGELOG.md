@@ -36,6 +36,8 @@
 
 **Fixes**:
 
+- Single quotes in strings are escaped as `\'` rather than `''` on the
+  `sql.bigquery` target, as BigQuery requires. (@Ali-Karaki, #6717)
 - On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
   `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
   a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)

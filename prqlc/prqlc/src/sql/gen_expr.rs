@@ -683,6 +683,11 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
     Ok(match l {
         Literal::Null => sql_ast::Expr::Value(Value::Null.into()),
         Literal::String(s) | Literal::RawString(s) => {
+            let s = if ctx.dialect.is::<crate::sql::dialect::BigQueryDialect>() {
+                backslash_escape_single_quotes(&s)
+            } else {
+                s
+            };
             sql_ast::Expr::Value(Value::SingleQuotedString(s).into())
         }
         Literal::Boolean(b) => sql_ast::Expr::Value(Value::Boolean(b).into()),
@@ -783,6 +788,24 @@ pub(super) fn translate_literal(l: Literal, ctx: &Context) -> Result<sql_ast::Ex
             }
         }
     })
+}
+
+/// Puts a backslash before each single quote, for dialects which don't read `''`
+/// as an escaped quote. `sqlparser` prints a quote after a backslash unchanged.
+///
+/// Quotes the user already escaped (`r"\'"`) are kept as they are; an even
+/// number of backslashes escape each other, and leave the quote unescaped.
+fn backslash_escape_single_quotes(s: &str) -> String {
+    let mut escaped = String::with_capacity(s.len());
+    let mut after_backslash = false;
+    for c in s.chars() {
+        if c == '\'' && !after_backslash {
+            escaped.push('\\');
+        }
+        after_backslash = c == '\\' && !after_backslash;
+        escaped.push(c);
+    }
+    escaped
 }
 
 /// The time zone of a `TIME` or `TIMESTAMP` literal's type.
