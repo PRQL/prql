@@ -36,6 +36,10 @@
 
 **Fixes**:
 
+- A joined subquery that selects the wildcards of several of its inputs, or the
+  wildcard of an input other than its first, now compiles: such a join failed
+  with an internal compiler error, or referenced the subquery's inner table
+  alias in its `ON` clause. (@prql-bot, #6758)
 - The C bindings report an error when the compiled SQL contains a NUL character
   (from a `\u{0}` escape), rather than returning an empty string with no error.
   (@prql-bot, #6750)

@@ -320,6 +320,7 @@ impl Lowerer {
                 let cids = last_transform.as_select().unwrap().clone();
 
                 log::debug!("lowering inline table, columns = {:?}", relation.columns);
+                let relation_columns = relation.columns.clone();
                 self.table_buffer.push(TableDecl {
                     id: tid,
                     name: None,
@@ -329,7 +330,21 @@ impl Lowerer {
                 // return an instance of this new table
                 let table_ref = self.create_a_table_instance(id, None, tid);
 
-                let redirects = zip(cids, table_ref.columns.iter().map(|(_, c)| *c)).collect();
+                // The instance drops repeated columns (such as the wildcards of
+                // two inputs), so it can be shorter than the relation. Redirect
+                // each relation column to the instance column it was kept as:
+                // the instance keeps the first of each repeated column, in order.
+                let mut instance_cids = table_ref.columns.iter().map(|(_, cid)| *cid);
+                let mut kept = HashMap::new();
+                let redirects = zip(cids, &relation_columns)
+                    .map(|(cid, col)| match col {
+                        RelationColumn::Single(None) => (cid, instance_cids.next().unwrap()),
+                        _ => (
+                            cid,
+                            *(kept.entry(col)).or_insert_with(|| instance_cids.next().unwrap()),
+                        ),
+                    })
+                    .collect();
                 self.redirect_mappings(redirects);
 
                 table_ref
@@ -1392,5 +1407,142 @@ mod test {
         let pl = crate::prql_to_pl("let main = (from e | filter a | in 5..10)").unwrap();
         let err = crate::pl_to_rq_tree(pl, &["bar".to_string()], &[]).unwrap_err();
         assert_snapshot!(err.inner[0].reason, @"PRQL queries must begin with 'from'");
+    }
+
+    #[test]
+    fn test_join_subquery_with_two_wildcards() {
+        // #6757: the subquery's two wildcards collapse into one column of its
+        // instance, which shifted every later column, so `j.z` resolved to
+        // the subquery's inner `b`
+        let query = "
+        from v
+        join j = (from t | join b = u (==id) | select {t.*, b.*, b.z}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            b.*,
+            b.z
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_join_subquery_infers_column_from_wildcard() {
+        // #6757: `j.z` is inferred from the subquery's wildcards, the first of
+        // which might not belong to the subquery's first input
+        let query = "
+        from v
+        join j = (from t | join b = u (==id) | select {t.*, b.*}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            b.*
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        let query = "
+        from v
+        join j = (from t | join b = u (==id) | select {b.*}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            b.*
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+    #[test]
+    fn test_join_subquery_named_column_before_wildcard() {
+        // #6757: `_self` of `b`'s namespace was created by `t.a`, so pointed
+        // to `t` while `j.z` was inferred onto `u`
+        let query = "
+        from v
+        join j = (from t | join b = u (==id) | select {t.a, b.*}) (v.z == j.z)
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.a,
+            b.*
+          FROM
+            t
+            INNER JOIN u AS b ON t.id = b.id
+        )
+        SELECT
+          v.*,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_subquery_infers_column_from_last_wildcard() {
+        // A namespace with several wildcards charges an inferred column to the
+        // last of them
+        let query = "
+        from j = (from t | join u (t.id == u.id) | filter u.z > 0)
+        select {j.z}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          u.z
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        WHERE
+          u.z > 0
+        ");
+
+        let query = "
+        from j = (from t | select {id, a} | join u (t.id == u.id) | join v (u.z == v.z) | filter v.w > 0)
+        select {j.w}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          v.w
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+          INNER JOIN v ON u.z = v.z
+        WHERE
+          v.w > 0
+        ");
     }
 }

@@ -316,6 +316,16 @@ impl Module {
                             ..Default::default()
                         };
                         ns.names.insert(NS_INFER.to_string(), decl);
+
+                        // An inferred column is added to the table that `_self`
+                        // refers to, so that has to be this input's table. The
+                        // namespace can cover several inputs, since those of a
+                        // subquery all take its alias.
+                        if let Some(DeclKind::InstanceOf(table, _)) =
+                            ns.names.get_mut(NS_SELF).map(|decl| &mut decl.kind)
+                        {
+                            *table = input.table.clone();
+                        }
                     }
                 }
                 LineageColumn::Single {
