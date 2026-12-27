@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
+  `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
+  a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)
 - A joined subquery that selects the wildcards of several of its inputs, or the
   wildcard of an input other than its first, now compiles: such a join failed
   with an internal compiler error, or referenced the subquery's inner table
