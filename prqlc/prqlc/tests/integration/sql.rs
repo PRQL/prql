@@ -7089,6 +7089,46 @@ fn test_group_exclude() {
        │ Help: available columns: x.b
     ───╯
     ");
+
+    // #4263: an open schema must not bring a derived group key back as
+    // an unrelated column of the input table.
+    assert_snapshot!(compile(
+        r#"
+    from foo
+    derive b = a + 1
+    filter true
+    derive c = b + 1
+    filter true
+    group {c} (aggregate {n = average c})
+        "#,
+    )
+    .unwrap_err(), @"
+    Error:
+       ╭─[ :7:39 ]
+       │
+     7 │     group {c} (aggregate {n = average c})
+       │                                       ┬
+       │                                       ╰── Group key `c` is not available inside its group
+    ───╯
+    ");
+
+    // Resolving foo.c first must not make c visible. The original b stays visible.
+    assert!(compile(
+        "from foo | derive c = a+1 | group {b=c} (aggregate {x = sum foo.c, y = sum c})"
+    )
+    .is_err());
+    assert_snapshot!(compile(
+        "from foo | derive c = a+1 | group {b=c} (aggregate {n = average b})"
+    )
+    .unwrap(), @"
+    SELECT
+      a + 1 AS b,
+      AVG(b) AS n
+    FROM
+      foo
+    GROUP BY
+      a + 1
+    ");
 }
 
 #[test]

@@ -36,6 +36,10 @@
 
 **Fixes**:
 
+- Report an error when a group pipeline refers to a derived grouping key.
+  Previously, the compiler could read an unrelated column with the same name
+  from the input table. An explicit reference such as `foo.c` still selects the
+  input column. (@AeroCrafter, #6754)
 - The C bindings report an error when the compiled SQL contains a NUL character
   (from a `\u{0}` escape), rather than returning an empty string with no error.
   (@prql-bot, #6750)

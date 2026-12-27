@@ -47,6 +47,17 @@ impl Resolver<'_> {
         match &res {
             Ok(fq_ident) => {
                 let decl = self.root_mod.module.get(fq_ident).unwrap();
+                // A wildcard can resolve a hidden key as an input column,
+                // even if an earlier qualified reference already inferred it.
+                if (ident.path.is_empty() || ident.path == [NS_THIS])
+                    && self.hidden_group_keys.iter().any(|(input, name)| {
+                        name == &ident.name && decl.kind.as_column() == Some(input)
+                    })
+                {
+                    return Err(Error::new_simple(format!(
+                        "Group key `{ident}` is not available inside its group"
+                    )));
+                }
                 if let DeclKind::Import(target) = &decl.kind {
                     let target = target.clone();
                     if !imports_seen.insert(fq_ident.clone()) {
