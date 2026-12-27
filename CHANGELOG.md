@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- `alias.*` on an aliased subquery that joins several inputs, such as
+  `from j = (from t | join u (==id)) | select {j.*}`, lists every input's
+  columns rather than only the last input's wildcard. (@prql-bot, #6760)
 - The C bindings report an error when the compiled SQL contains a NUL character
   (from a `\u{0}` escape), rather than returning an empty string with no error.
   (@prql-bot, #6750)
