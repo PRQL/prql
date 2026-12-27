@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- The C API, and the .NET and PHP bindings built on it, now return an error
+  message that contains a NUL with the NUL written as `\u{0}`, rather than an
+  empty message. (@prql-bot, #6763)
 - A joined subquery that selects the wildcards of several of its inputs, or the
   wildcard of an input other than its first, now compiles: such a join failed
   with an internal compiler error, or referenced the subquery's inner table
