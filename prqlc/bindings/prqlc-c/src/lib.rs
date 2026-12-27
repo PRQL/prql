@@ -247,9 +247,18 @@ pub unsafe extern "C" fn result_destroy(res: CompileResult) {
 }
 
 unsafe fn result_into_c_str(result: Result<String, ErrorMessages>) -> CompileResult {
+    // A C string ends at its first NUL, so output containing one (such as a
+    // string literal written with `\u{0}`) can't be returned intact.
+    let result = result.and_then(|output| {
+        CString::new(output).map_err(|_| {
+            ErrorMessages::from(prqlc::Error::new_simple(
+                "output contains a NUL character, which a C string can't represent",
+            ))
+        })
+    });
     match result {
         Ok(output) => CompileResult {
-            output: convert_string(output),
+            output: output.into_raw(),
             messages: ::std::ptr::null_mut(),
             messages_len: 0,
         },
@@ -289,8 +298,13 @@ fn option_to_ptr<T>(o: Option<T>) -> *const T {
     }
 }
 
+/// Converts a message field to a C string. A C string ends at its first NUL,
+/// so each NUL is written as `\u{0}`, as the compiler writes it in a literal,
+/// rather than losing the whole message.
 fn convert_string(x: String) -> *const libc::c_char {
-    CString::new(x).unwrap_or_default().into_raw()
+    CString::new(x.replace('\0', "\\u{0}"))
+        .expect("NULs were replaced")
+        .into_raw()
 }
 
 fn convert_span(x: prqlc::Span) -> Span {

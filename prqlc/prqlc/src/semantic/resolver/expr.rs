@@ -458,12 +458,9 @@ impl Resolver<'_> {
                         ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
                         ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
                     };
-                    // It takes the position of the first column that it covers.
-                    // Those that have been inferred since have no position.
-                    let order = (module.names.values())
-                        .filter(|d| d.order > 0 && is_covered(d))
-                        .fold(decl.order, |order, d| order.min(d.order));
-                    fields.push((order, None, field));
+                    // the wildcard sorts at its own position, which a column of
+                    // the same input selected before it doesn't move
+                    fields.push((decl.order, None, field));
                 }
                 DeclKind::Module(submodule) => fields.extend(
                     Self::ordered_module_columns(id, &path, submodule)

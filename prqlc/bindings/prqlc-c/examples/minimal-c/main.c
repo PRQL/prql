@@ -59,15 +59,42 @@ int main() {
     return 1;
   result_destroy(res);
 
+  // a NUL in the output can't be returned in a C string, so it's an error
+  // rather than output that silently ends early
+  res = compile("from t | select {x = \"a\\u{0}b\"}", NULL);
+  print_result(res);
+  if (res.messages_len == 0)
+    return 1;
+  result_destroy(res);
+
+  // a NUL in an error message is written as `\u{0}` rather than blanking the
+  // message
+  res = pl_to_rq("{\"name\":\"Project\",\"stmts\":[{\"VarDef\":{"
+                 "\"kind\":\"Main\",\"name\":\"main\",\"value\":"
+                 "{\"Ident\":[\"a\\u0000b\"]}}}]}");
+  print_result(res);
+  if (res.messages_len == 0 || res.messages[0].reason[0] == '\0')
+    return 1;
+  result_destroy(res);
+
   // intermediate results
   res = prql_to_pl(prql_query);
   print_result(res);
+  if (res.messages_len != 0)
+    return 1;
 
   res2 = pl_to_rq(res.output);
   result_destroy(res);
-
   print_result(res2);
+  if (res2.messages_len != 0)
+    return 1;
+
+  res = rq_to_sql(res2.output, NULL);
   result_destroy(res2);
+  print_result(res);
+  if (res.messages_len != 0)
+    return 1;
+  result_destroy(res);
 
   return 0;
 }

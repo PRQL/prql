@@ -36,6 +36,19 @@
 
 **Fixes**:
 
+- On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
+  `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
+  a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)
+- The C API, and the .NET and PHP bindings built on it, now return an error
+  message that contains a NUL with the NUL written as `\u{0}`, rather than an
+  empty message. (@prql-bot, #6763)
+- A joined subquery that selects the wildcards of several of its inputs, or the
+  wildcard of an input other than its first, now compiles: such a join failed
+  with an internal compiler error, or referenced the subquery's inner table
+  alias in its `ON` clause. (@prql-bot, #6758)
+- The C bindings report an error when the compiled SQL contains a NUL character
+  (from a `\u{0}` escape), rather than returning an empty string with no error.
+  (@prql-bot, #6750)
 - `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
   the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
   which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
@@ -94,6 +107,16 @@
   `filter foo | in 5..10` points at the step that turns the relation into a
   value rather than claiming the query doesn't begin with `from`. (@prql-bot,
   #6622)
+- The book and website syntax highlighters and the playground highlight numbers
+  with a signed exponent or a `0x`/`0b`/`0o` prefix, intervals with `_`
+  separators such as `1_0days`, and times with a zone such as `@12:30+05:30` as
+  single literals, as the lexer reads them, and highlight.js treats `r'…'` as a
+  raw string. The lezer and Raku grammars parse those intervals and zoned times
+  too, and the GtkSourceView grammar highlights decimals and intervals that
+  contain `_`. (@prql-bot, #6767)
+- The Kate grammar highlights dates, times and intervals such as `@2020-01-01`,
+  `@08:30` and `5days` as single literals rather than marking parts of them as
+  errors. (@prql-bot, #6769)
 - The Kate, nano and Emacs grammars highlight the `append`, `intersect`, `loop`
   and `remove` transforms, and the CodeMirror demo no longer offers `every`,
   `map` or `zip`, which aren't in the standard library, as completions.
