@@ -224,28 +224,30 @@ fn translate_select_pipeline(
     }
     // An `OFFSET ... ROWS`, with or without a `FETCH`, needs an ORDER BY where
     // the dialect requires one (see https://stackoverflow.com/a/44919325)
-    if ctx.dialect.use_fetch() && (fetch.is_some() || offset.is_some()) {
-        if order_by.is_empty() && ctx.dialect.fetch_requires_order_by() {
-            // When DISTINCT is used, MSSQL requires ORDER BY items to appear
-            // in the SELECT list. Use the first column from the projection
-            // instead of (SELECT NULL).
-            let order_expr = is_distinct
-                .then(|| first_expr_from_projection(&projection))
-                .flatten()
-                .unwrap_or_else(|| {
-                    sql_ast::Expr::Value(
-                        sql_ast::Value::Placeholder("(SELECT NULL)".to_string()).into(),
-                    )
-                });
-            order_by.push(sql_ast::OrderByExpr {
-                expr: order_expr,
-                options: sqlparser::ast::OrderByOptions {
-                    sort: None,
-                    nulls_first: None,
-                },
-                with_fill: None,
+    if ctx.dialect.use_fetch()
+        && offset.is_some()
+        && order_by.is_empty()
+        && ctx.dialect.fetch_requires_order_by()
+    {
+        // When DISTINCT is used, MSSQL requires ORDER BY items to appear
+        // in the SELECT list. Use the first column from the projection
+        // instead of (SELECT NULL).
+        let order_expr = is_distinct
+            .then(|| first_expr_from_projection(&projection))
+            .flatten()
+            .unwrap_or_else(|| {
+                sql_ast::Expr::Value(
+                    sql_ast::Value::Placeholder("(SELECT NULL)".to_string()).into(),
+                )
             });
-        }
+        order_by.push(sql_ast::OrderByExpr {
+            expr: order_expr,
+            options: sqlparser::ast::OrderByOptions {
+                sort: None,
+                nulls_first: None,
+            },
+            with_fill: None,
+        });
     }
 
     ctx.pop_query();

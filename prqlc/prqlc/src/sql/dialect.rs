@@ -219,10 +219,11 @@ pub(super) trait DialectHandler: Any + Debug {
         false
     }
 
-    /// Whether a `FETCH` clause requires an accompanying `ORDER BY`. Standard
-    /// `OFFSET`/`FETCH` doesn't, and the synthesised `ORDER BY (SELECT NULL)`
-    /// is invalid on dialects that require a `FROM` in a scalar subquery
-    /// (Oracle's `DUAL`, Db2's `SYSIBM.SYSDUMMY1`), so MSSQL overrides this.
+    /// Whether an `OFFSET ... ROWS` clause, with or without a `FETCH`, requires
+    /// an accompanying `ORDER BY`. Standard `OFFSET`/`FETCH` doesn't, and the
+    /// synthesised `ORDER BY (SELECT NULL)` is invalid on dialects that require
+    /// a `FROM` in a scalar subquery (Oracle's `DUAL`, Db2's
+    /// `SYSIBM.SYSDUMMY1`), so MSSQL overrides this.
     fn fetch_requires_order_by(&self) -> bool {
         false
     }
