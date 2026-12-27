@@ -220,10 +220,9 @@ struct Lowerer {
     /// A buffer to be added into query tables
     table_buffer: Vec<TableDecl>,
 
-    /// Columns of table instances that each stand for several repeated columns
-    /// of their relation (such as the wildcards of two inputs), which the
-    /// instance kept only once.
-    merged_cids: HashSet<CId>,
+    /// Ids of the columns of subqueries that became table instances. The
+    /// instance keeps one of each repeated column, so several can share a [CId].
+    instance_columns: HashSet<usize>,
 }
 
 #[derive(Clone, EnumAsInner, Debug)]
@@ -251,7 +250,7 @@ impl Lowerer {
             window: None,
             pipeline: Vec::new(),
             table_buffer: Vec::new(),
-            merged_cids: HashSet::new(),
+            instance_columns: HashSet::new(),
         }
     }
 
@@ -320,7 +319,13 @@ impl Lowerer {
                 // create a new table
                 let tid = self.tid.gen();
 
+                let frame = expr.lineage.clone().unwrap_or_default();
                 let relation = self.lower_relation(expr)?;
+                self.instance_columns
+                    .extend(frame.columns.iter().filter_map(|c| match c {
+                        LineageColumn::Single { target_id, .. } => Some(*target_id),
+                        LineageColumn::All { .. } => None,
+                    }));
 
                 let last_transform = &relation.kind.as_pipeline().unwrap().last().unwrap();
                 let cids = last_transform.as_select().unwrap().clone();
@@ -352,6 +357,18 @@ impl Lowerer {
                     })
                     .collect();
                 self.redirect_mappings(redirects);
+
+                // The instance is all that the outer pipeline can read, so forget
+                // the columns of the subquery's inputs that it left out
+                for input in &frame.inputs {
+                    if let Some(LoweredTarget::Input(mapping)) =
+                        self.node_mapping.get_mut(&input.id)
+                    {
+                        mapping.retain(|_, (cid, _)| {
+                            table_ref.columns.iter().any(|(_, kept)| kept == cid)
+                        });
+                    }
+                }
 
                 table_ref
             }
@@ -540,26 +557,11 @@ impl Lowerer {
         // deduplicate named columns and wildcards, but keep every unnamed
         // column: each is a distinct value, not a repeat of the previous one
         let mut seen = HashSet::new();
-        let mut repeated = HashSet::new();
         let columns = (table.relation.columns.iter())
-            .filter(|col| {
-                if matches!(col, RelationColumn::Single(None)) || seen.insert(*col) {
-                    return true;
-                }
-                repeated.insert(*col);
-                false
-            })
+            .filter(|col| matches!(col, RelationColumn::Single(None)) || seen.insert(*col))
             .cloned()
             .map(|col| (col, self.cid.gen()))
             .collect_vec();
-
-        // the frame reading this instance can still name a merged column once
-        // for each repeat; `push_select` outputs it only once
-        let merged = (columns.iter())
-            .filter(|(col, _)| repeated.contains(col))
-            .map(|(_, cid)| *cid)
-            .collect_vec();
-        self.merged_cids.extend(merged);
 
         log::debug!("... columns = {columns:?}");
 
@@ -757,6 +759,11 @@ impl Lowerer {
 
         let mut columns = Vec::new();
 
+        // The frame names a column of a table instance once for each column of
+        // the relation that the instance kept it for. Output it once, but keep
+        // the repeats that a transform here adds, as in `select {j.*, j.id}`.
+        let mut from_inputs = HashSet::new();
+
         // normal columns
         for col in &lineage.columns {
             match col {
@@ -766,12 +773,15 @@ impl Lowerer {
                     target_name,
                 } => {
                     let cid = self.lookup_cid(*target_id, target_name.as_ref())?;
-                    let name = name.as_ref().map(|i| i.name.clone());
-                    let col = RelationColumn::Single(name);
-                    if self.merge_repeat(cid, &col, &mut columns) {
+
+                    let is_from_input =
+                        target_name.is_some() || self.instance_columns.contains(target_id);
+                    if is_from_input && !from_inputs.insert(cid) {
                         continue;
                     }
-                    columns.push((col, cid));
+
+                    let name = name.as_ref().map(|i| i.name.clone());
+                    columns.push((RelationColumn::Single(name), cid));
                 }
                 LineageColumn::All { input_id, except } => {
                     let Some(input) = lineage.find_input(*input_id) else {
@@ -794,7 +804,7 @@ impl Lowerer {
                             input_cols.sort_by_key(|e| e.1 .1);
 
                             for (col, (cid, _)) in input_cols {
-                                if self.merge_repeat(*cid, col, &mut columns) {
+                                if !from_inputs.insert(*cid) {
                                     continue;
                                 }
                                 columns.push((col.clone(), *cid));
@@ -811,33 +821,6 @@ impl Lowerer {
         transforms.push(Transform::Select(cids));
 
         Ok(cols)
-    }
-
-    /// Whether `cid` is an instance column that stands for several repeated
-    /// relation columns and has already been output. The frame reading the
-    /// instance names it once per repeat, but the instance has it only once.
-    ///
-    /// The resolver leaves an earlier reference unnamed when a later one
-    /// shadows it, so a named repeat passes its name to the column already
-    /// output.
-    fn merge_repeat(
-        &self,
-        cid: CId,
-        col: &RelationColumn,
-        columns: &mut [(RelationColumn, CId)],
-    ) -> bool {
-        if !self.merged_cids.contains(&cid) {
-            return false;
-        }
-        let Some((existing, _)) = columns.iter_mut().find(|(_, c)| *c == cid) else {
-            return false;
-        };
-        if matches!(existing, RelationColumn::Single(None))
-            && matches!(col, RelationColumn::Single(Some(_)))
-        {
-            *existing = col.clone();
-        }
-        true
     }
 
     fn declare_as_columns(&mut self, exprs: pl::Expr, is_aggregation: bool) -> Result<Vec<CId>> {
@@ -1638,6 +1621,84 @@ mod test {
           a
         FROM
           t
+        ");
+    }
+
+    #[test]
+    fn test_let_over_join_of_open_tables_names_column() {
+        // naming a column of `j`, whose frame has a wildcard for each of `t`
+        // and `u`, mustn't output that column again after the `*`
+        let query = "
+        let j = (from t | join u (t.id == u.id))
+        from j
+        filter z > 51
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        j AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          j
+        WHERE
+          z > 51
+        ");
+    }
+
+    #[test]
+    fn test_repeat_selected_from_instance_is_kept() {
+        // `j.id` is a repeat the query asks for, so it stays after `j.*`
+        let query = "
+        let j = (from t | join u (==id) | select {t.id, u.*})
+        from j
+        select {j.*, j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        j AS (
+          SELECT
+            t.id,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *,
+          id
+        FROM
+          j
+        ");
+    }
+
+    #[test]
+    fn test_join_subquery_excluding_column_hides_it() {
+        // the subquery leaves out `t.b`, so `j.*` mustn't name it on the inner `t`
+        let query = "
+        from v
+        join j = (from t | select !{t.b}) (v.w > j.id)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            *
+          FROM
+            t
+        )
+        SELECT
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.w > table_0.id
         ");
     }
 
