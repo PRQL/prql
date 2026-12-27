@@ -40,7 +40,8 @@
   GtkSourceView and lezer grammars highlight numbers with a signed exponent or a
   `0x`/`0b`/`0o` prefix, intervals with `_` separators such as `1_0days`, and
   times with a zone such as `@12:30+05:30` as single literals, as the lexer
-  reads them, and highlight.js treats `r'…'` as a raw string. (@prql-bot, #6767)
+  reads them, and highlight.js treats `r'…'` as a raw string. The Raku grammar
+  parses those intervals and zoned times too. (@prql-bot, #6767)
 - A joined subquery that selects the wildcards of several of its inputs, or the
   wildcard of an input other than its first, now compiles: such a join failed
   with an internal compiler error, or referenced the subquery's inner table

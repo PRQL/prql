@@ -2,7 +2,7 @@ use Test;
 use lib $?FILE.IO.parent.add('lib').Str;
 use PRQLTest;
 
-plan 15;
+plan 16;
 
 # Integer
 parses-to 'filter 123', 'statement(pipeline-statement(pipeline(call-expression(identifier«filter»,test(test-inner(expression(number(integer«123»))))))))';
@@ -40,6 +40,10 @@ parses-to 'filter 1.5E10', 'statement(pipeline-statement(pipeline(call-expressio
 
 # Number with time unit
 parses-to 'filter 5years', 'statement(pipeline-statement(pipeline(call-expression(identifier«filter»,test(test-inner(expression(time-unit(number«5»,dimension«years»))))))))';
+
+# Number with time unit and an underscore, which the lexer accepts as in an
+# integer
+parses-to 'filter 1_0days', 'statement(pipeline-statement(pipeline(call-expression(identifier«filter»,test(test-inner(expression(time-unit(number«1_0»,dimension«days»))))))))';
 
 # Binary notation
 parses-to 'filter 0b1111', 'statement(pipeline-statement(pipeline(call-expression(identifier«filter»,test(test-inner(expression(number(integer«0b1111»))))))))';
