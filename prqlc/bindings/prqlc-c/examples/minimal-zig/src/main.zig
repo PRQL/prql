@@ -17,6 +17,7 @@ pub fn main() !void {
 
     std.debug.print("Compiled with {d} errors\n", .{result.messages_len});
     std.debug.print("Output:\n\n{s}\n", .{result.output});
+    if (result.messages_len != 0) return error.CompileFailed;
 }
 
 test "simple test" {

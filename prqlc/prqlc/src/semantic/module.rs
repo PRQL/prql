@@ -908,4 +908,52 @@ mod tests {
           INNER JOIN table_1 ON t.x = table_1.w
         ");
     }
+
+    // An input's wildcard sorts at its own position, not that of the input's
+    // first column, so a column selected from the right side doesn't pull the
+    // right side's wildcard before the left side's.
+    #[test]
+    fn test_wildcard_keeps_its_position_after_join() {
+        use insta::assert_snapshot;
+
+        assert_snapshot!(crate::tests::compile(r#"
+        from e = employees
+        join m = employees (e.manager_id == m.id)
+        group {m.name} (take 1)
+        select !{e.salary}
+        "#).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            e.*,
+            m.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                m.name) AS _expr_3
+          FROM
+            employees AS e
+            INNER JOIN employees AS m ON e.manager_id = m.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_3 <= 1
+        ");
+
+        assert_snapshot!(crate::tests::compile(r#"
+        from t
+        join u (==id)
+        select {u.a, t.*, u.*}
+        select {this.*}
+        "#).unwrap(), @"
+        SELECT
+          t.*,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
 }

@@ -409,19 +409,17 @@ impl Resolver<'_> {
         prefix: &[&String],
         module: &Module,
     ) -> Vec<pl::Expr> {
-        Self::ordered_module_columns(id, prefix, module, 0)
+        Self::ordered_module_columns(id, prefix, module)
             .into_iter()
             .map(|(_, field)| field)
             .collect()
     }
 
     /// The fields of `module`, each with the frame position it sorts by.
-    /// `module_order` places a wildcard standing for the whole module.
     fn ordered_module_columns(
         id: &mut IdGenerator<usize>,
         prefix: &[&String],
         module: &Module,
-        module_order: usize,
     ) -> Vec<(usize, pl::Expr)> {
         let mut wildcard_field = |decl: &Decl| pl::Expr {
             id: Some(id.gen()),
@@ -445,7 +443,7 @@ impl Resolver<'_> {
         // Otherwise a wildcard stands for the namespace's single input as a
         // whole, including the columns inferred into it.
         if let (true, Some(decl)) = (fields.is_empty(), module.names.get(NS_INFER)) {
-            return vec![(module_order, wildcard_field(decl))];
+            return vec![(decl.order, wildcard_field(decl))];
         }
         let has_wildcard = !fields.is_empty();
 
@@ -461,7 +459,7 @@ impl Resolver<'_> {
             let path = [prefix.to_vec(), vec![name]].concat();
             match &decl.kind {
                 DeclKind::Module(submodule) => fields.extend(
-                    Self::ordered_module_columns(id, &path, submodule, decl.order)
+                    Self::ordered_module_columns(id, &path, submodule)
                         .into_iter()
                         .map(|(order, field)| (order, Some(name), field)),
                 ),
