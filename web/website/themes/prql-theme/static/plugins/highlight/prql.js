@@ -170,10 +170,6 @@ const formatting = function (hljs) {
             end: '"',
           },
           {
-            begin: "r'''",
-            end: "'''",
-          },
-          {
             begin: "r'",
             end: "'",
           },

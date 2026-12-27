@@ -81,9 +81,10 @@ const def = {
       // named-args
       [/(\w+)\s*:/, { cases: { $1: "key" } }],
 
-      // identifiers and keywords
+      // identifiers and keywords; upper case too, so the digits in `Q1` aren't
+      // read as a number
       [
-        /[a-z_$][\w$]*/,
+        /[a-zA-Z_$][\w$]*/,
         { cases: { "@keywords": "keyword", "@default": "identifier" } },
       ],
 
