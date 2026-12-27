@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    NS_DEFAULT_DB, NS_INFER, NS_INFER_MODULE, NS_MAIN, NS_PARAM, NS_QUERY_DEF, NS_SELF,
-    NS_SHADOWING_COL, NS_STD, NS_THAT, NS_THIS,
+    NS_DEFAULT_DB, NS_INFER, NS_INFER_MODULE, NS_INPUT_WILDCARD, NS_MAIN, NS_PARAM, NS_QUERY_DEF,
+    NS_SELF, NS_SHADOWING_COL, NS_STD, NS_THAT, NS_THIS,
 };
 use crate::ir::decl::{Decl, DeclKind, Module, RootModule, TableDecl, TableExpr};
 use crate::ir::pl::{Annotation, Expr, Ident, Lineage, LineageColumn};
@@ -315,6 +315,16 @@ impl Module {
                             order: col_index + 1,
                             ..Default::default()
                         };
+                        let shares_namespace = lineage
+                            .inputs
+                            .iter()
+                            .filter(|i| i.name == input.name)
+                            .count()
+                            > 1;
+                        if shares_namespace {
+                            let name = format!("{NS_INPUT_WILDCARD}{}", col_index + 1);
+                            ns.names.insert(name, decl.clone());
+                        }
                         ns.names.insert(NS_INFER.to_string(), decl);
                     }
                 }

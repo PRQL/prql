@@ -1,12 +1,13 @@
 use itertools::Itertools;
 
-use crate::ir::decl::{DeclKind, Module};
+use crate::ir::decl::{Decl, DeclKind, Module};
 use crate::ir::pl;
 use crate::ir::pl::PlFold;
 use crate::pr::{Ty, TyKind, TyTupleField};
 use crate::semantic::resolver::{flatten, types, Resolver};
 use crate::semantic::{
-    write_pl, NS_INFER, NS_SELF, NS_SHADOWING_COL, NS_THAT, NS_THIS, STD_LIB_SOURCE_ID,
+    write_pl, NS_INFER, NS_INPUT_WILDCARD, NS_SELF, NS_SHADOWING_COL, NS_THAT, NS_THIS,
+    STD_LIB_SOURCE_ID,
 };
 use crate::utils::IdGenerator;
 use crate::Result;
@@ -422,22 +423,38 @@ impl Resolver<'_> {
         module: &Module,
         module_order: usize,
     ) -> Vec<(usize, pl::Expr)> {
-        if let Some(decl) = module.names.get(NS_INFER) {
-            let wildcard_field = pl::Expr {
-                id: Some(id.gen()),
-                target_id: decl.declared_at,
-                flatten: true,
-                ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
-                ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
-            };
-            return vec![(module_order, wildcard_field)];
+        let mut wildcard_field = |decl: &Decl| pl::Expr {
+            id: Some(id.gen()),
+            target_id: decl.declared_at,
+            flatten: true,
+            ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
+            ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
+        };
+
+        // A namespace shared by the inputs of an aliased subquery lists each
+        // input's wildcard and named column at its frame position. Inferred
+        // columns (order 0) are covered by the wildcards.
+        let mut fields = Vec::new();
+        for (name, decl) in &module.names {
+            if name.starts_with(NS_INPUT_WILDCARD) {
+                fields.push((decl.order, None, wildcard_field(decl)));
+            }
         }
 
-        let mut fields = Vec::new();
+        // Otherwise a wildcard stands for the namespace's single input as a
+        // whole, including the columns inferred into it.
+        if let (true, Some(decl)) = (fields.is_empty(), module.names.get(NS_INFER)) {
+            return vec![(module_order, wildcard_field(decl))];
+        }
+        let has_wildcard = !fields.is_empty();
+
         for (name, decl) in module.names.iter().sorted_by_key(|(_, d)| d.order) {
             // a column nested here only to shadow the relation's name is not
             // part of the relation's own wildcard expansion
             if name == NS_SHADOWING_COL {
+                continue;
+            }
+            if has_wildcard && decl.order == 0 {
                 continue;
             }
             let path = [prefix.to_vec(), vec![name]].concat();
@@ -551,4 +568,41 @@ fn step_overfills(func: &pl::Func, n_args: usize) -> bool {
         .and_then(|p| p.ty.as_ref())
         .is_some_and(|t| t.is_relation());
     takes_relation_last && n_args >= func.params.len().saturating_sub(func.args.len())
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    #[test]
+    fn test_aliased_join_wildcard_lists_every_input() {
+        // #6759: the inputs of an aliased subquery share its namespace, and
+        // `j.*` listed only the last input's wildcard
+        let query = "
+        from j = (from t | join u (==id))
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.*,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+
+        let query = "
+        from j = (from t | select {id, a} | join u (==id))
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.id,
+          t.a,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
 }

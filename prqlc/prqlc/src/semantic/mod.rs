@@ -113,6 +113,12 @@ pub const NS_INFER: &str = "_infer";
 // implies we can infer new module declarations in the containing module
 pub const NS_INFER_MODULE: &str = "_infer_module";
 
+// the inputs of an aliased subquery all take its alias, so share a namespace,
+// which holds one `NS_INFER` template. Such a namespace also keeps each input's
+// wildcard under this prefix followed by its frame position, so that `alias.*`
+// lists every input rather than only the template's.
+pub const NS_INPUT_WILDCARD: &str = "_input_wildcard_";
+
 // when a column shadows a source relation's name (e.g.
 // `from bar | derive {bar = ...}`), the shadowing column is nested inside the
 // input namespace under this key. This keeps the input's inference template and
