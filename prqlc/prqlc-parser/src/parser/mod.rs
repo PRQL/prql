@@ -23,6 +23,33 @@ mod types;
 // Note that `parse_source` is in `prqlc` crate, not in `prqlc-parser` crate,
 // because it logs using the logging framework in `prqlc`.
 
+/// Converts a span of token indices, as chumsky reports it, to a span of char
+/// offsets in the source.
+///
+/// A span past the last token (an error at the end of input) points at the end
+/// of the last token, and an empty span points between tokens, rather than
+/// stretching back to the start of the source.
+pub(crate) fn token_span(tokens: &[lr::Token], span: SimpleSpan, source_id: u16) -> Span {
+    let start = match tokens.get(span.start) {
+        Some(token) => token.span.start,
+        None => tokens.last().map_or(0, |t| t.span.end),
+    };
+    let end = if span.end > span.start {
+        tokens
+            .get(span.end - 1)
+            .map_or(start, |t| t.span.end)
+            .max(start)
+    } else {
+        start
+    };
+
+    Span {
+        start,
+        end,
+        source_id,
+    }
+}
+
 pub fn parse_lr_to_pr(source_id: u16, lr: Vec<lr::Token>) -> (Option<Vec<pr::Stmt>>, Vec<Error>) {
     // Filter out comments - we don't want them in the AST
     let semantic_tokens: Vec<_> = lr
@@ -38,26 +65,7 @@ pub fn parse_lr_to_pr(source_id: u16, lr: Vec<lr::Token>) -> (Option<Vec<pr::Stm
     // Use built-in Input impl for &[Token], then map_span to convert token indices to source spans
     let input = semantic_tokens
         .as_slice()
-        .map_span(|simple_span: SimpleSpan| {
-            let start_idx = simple_span.start();
-            let end_idx = simple_span.end();
-
-            // Convert token indices to char offsets in the source file
-            let start = semantic_tokens
-                .get(start_idx)
-                .map(|t| t.span.start)
-                .unwrap_or(0);
-            let end = semantic_tokens
-                .get(end_idx.saturating_sub(1))
-                .map(|t| t.span.end)
-                .unwrap_or(start);
-
-            Span {
-                start,
-                end,
-                source_id,
-            }
-        });
+        .map_span(|simple_span: SimpleSpan| token_span(&semantic_tokens, simple_span, source_id));
 
     let parse_result = stmt::source().parse(input);
     let (pr, parse_errors) = parse_result.into_output_errors();
