@@ -36,6 +36,8 @@
 
 **Fixes**:
 
+- A parse error at the end of input, such as an unclosed `{`, is labelled where
+  the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as
   `select {t.id, u.id, u.z}`, keeps both columns for later steps:
   `select !{u.z}` no longer drops `t.id`, and `t.id` no longer reports
