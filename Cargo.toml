@@ -46,7 +46,7 @@ consolidate-commits = true
 
 [workspace.dependencies]
 anyhow = "1.0.103"
-enum-as-inner = "0.7.0"
+enum-as-inner = "1.0.0"
 insta = { version = "1.47.2", features = ["colors", "glob", "yaml", "filters"] }
 insta-cmd = "0.7.0"
 itertools = "0.16.0"
