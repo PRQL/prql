@@ -38,8 +38,6 @@ mod highlight;
 mod jinja;
 #[cfg(feature = "lsp")]
 mod lsp;
-#[cfg(test)]
-mod test;
 mod watch;
 
 /// Entrypoint called by [`crate::main`]
@@ -690,7 +688,7 @@ fn combine_prql_and_frames(source: &str, frames: Vec<(Option<pr::Span>, pl::Line
 }
 
 /// Unit tests for `prqlc`. Integration tests (where we call the actual binary)
-/// are in `prqlc/prqlc/src/cli/test.rs`.
+/// are in `prqlc/prqlc/tests/integration/cli/`.
 #[cfg(test)]
 mod tests {
     use insta::{assert_debug_snapshot, assert_snapshot};

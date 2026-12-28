@@ -1,5 +1,5 @@
 ---
-source: prqlc/prqlc/src/cli/test.rs
+source: prqlc/prqlc/tests/integration/cli/mod.rs
 info:
   program: prqlc
   args:

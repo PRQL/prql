@@ -19,6 +19,12 @@ pub struct Lineage {
     // A hack that allows name retention when applying `ExprKind::All { except }`
     #[serde(skip)]
     pub prev_columns: Vec<LineageColumn>,
+
+    /// The target of each column whose name a later column of another input has
+    /// too, as `t.id` in `select {t.id, u.id}`. Its full name still refers to
+    /// it, but `id` refers to the later one, and so does `id` of the relation.
+    #[serde(skip)]
+    pub shadowed: HashSet<(usize, Option<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

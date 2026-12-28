@@ -1,0 +1,44 @@
+---
+source: prqlc/prqlc/tests/integration/queries.rs
+expression: "# mssql:test\nfrom tracks\nsort {+track_id}\ntake 3500..\nselect {track_id, name}\n"
+input_file: prqlc/prqlc/tests/integration/queries/take_unbounded.prql
+---
+--- generic
++++ mssql
+@@ -1,7 +1,7 @@
+ SELECT
+   track_id,
+   name
+ FROM
+   tracks
+ ORDER BY
+-  track_id OFFSET 3499
++  track_id OFFSET 3499 ROWS
+
+--- generic
++++ mysql
+@@ -1,7 +1,9 @@
+ SELECT
+   track_id,
+   name
+ FROM
+   tracks
+ ORDER BY
+-  track_id OFFSET 3499
++  track_id
++LIMIT
++  9223372036854775807 OFFSET 3499
+
+--- generic
++++ sqlite
+@@ -1,7 +1,9 @@
+ SELECT
+   track_id,
+   name
+ FROM
+   tracks
+ ORDER BY
+-  track_id OFFSET 3499
++  track_id
++LIMIT
++  9223372036854775807 OFFSET 3499

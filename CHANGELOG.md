@@ -4,13 +4,6 @@
 
 **Language**:
 
-- A `select` listing same-named columns of two inputs keeps both: after
-  `select {t.id, b.id, b.z}`, a later step previously dropped `t.id` or failed
-  to resolve it. A query ending in `select {t.id, b.id}` now returns two columns
-  named `id`, where the first was named `_expr_0`. This is a small breaking
-  change — an unqualified reference to the shared name after such a `select`
-  (`filter id == 1`) now reports an ambiguous name instead of resolving to the
-  last column. (@prql-bot, #6747)
 - Report duplicate `import` definitions as an error rather than silently keeping
   the last one. `import a.b` followed by `import c.b` now reports
   `duplicate declarations of b`, matching `let` and `type`; use `import d = c.b`
@@ -43,6 +36,37 @@
 
 **Fixes**:
 
+- A `select` listing same-named columns of two inputs, such as
+  `select {t.id, u.id, u.z}`, keeps both columns for later steps:
+  `select !{u.z}` no longer drops `t.id`, and `t.id` no longer reports
+  `Unknown name`. An unqualified `id` still refers to the later column.
+  (@prql-bot, #6747)
+- A relation that repeats a column, such as two wildcards or a named column
+  repeating another input's, no longer has that column output twice when it is
+  read through a `let` or a joined subquery. A wildcard over a joined subquery
+  that excludes a column, as in `select !{t.b}`, no longer adds that column from
+  the subquery's input table. (@prql-bot, #6768)
+- On `sql.mssql`, a `take` with no upper bound (`take 3..`) now emits the
+  `ORDER BY` that SQL Server requires before an `OFFSET`; it previously emitted
+  a bare `OFFSET`, which SQL Server rejects. (@prql-bot, #6762)
+- The C API, and the .NET and PHP bindings built on it, now return an error
+  message that contains a NUL with the NUL written as `\u{0}`, rather than an
+  empty message. (@prql-bot, #6763)
+- A joined subquery that selects the wildcards of several of its inputs, or the
+  wildcard of an input other than its first, now compiles: such a join failed
+  with an internal compiler error, or referenced the subquery's inner table
+  alias in its `ON` clause. (@prql-bot, #6758)
+- The C bindings report an error when the compiled SQL contains a NUL character
+  (from a `\u{0}` escape), rather than returning an empty string with no error.
+  (@prql-bot, #6750)
+- `take` with no upper bound compiles to `LIMIT 9223372036854775807 OFFSET n` on
+  the `sql.sqlite`, `sql.mysql`, `sql.bigquery` and `sql.snowflake` targets,
+  which reject an `OFFSET` without a `LIMIT`. (@prql-bot, #6746)
+- `select !{…}` and `this.*` emit columns in their input order. A computed
+  column placed between a relation's columns previously moved after them
+  (`select {x, k = 1, y} | select !{x}` gave `y, k`), and after a `join` the
+  columns of one input could move ahead of other columns, in an order that
+  varied between compiles. (@prql-bot, #6744)
 - A `*` next to other columns is qualified with its table on the `sql.oracle`
   target, as Oracle requires (`SELECT "t".*, ...`). (@calin2k, #6456)
 - f-strings compile to `||` rather than a variadic `CONCAT` on the `sql.oracle`
@@ -93,6 +117,16 @@
   `filter foo | in 5..10` points at the step that turns the relation into a
   value rather than claiming the query doesn't begin with `from`. (@prql-bot,
   #6622)
+- The book and website syntax highlighters and the playground highlight numbers
+  with a signed exponent or a `0x`/`0b`/`0o` prefix, intervals with `_`
+  separators such as `1_0days`, and times with a zone such as `@12:30+05:30` as
+  single literals, as the lexer reads them, and highlight.js treats `r'…'` as a
+  raw string. The lezer and Raku grammars parse those intervals and zoned times
+  too, and the GtkSourceView grammar highlights decimals and intervals that
+  contain `_`. (@prql-bot, #6767)
+- The Kate grammar highlights dates, times and intervals such as `@2020-01-01`,
+  `@08:30` and `5days` as single literals rather than marking parts of them as
+  errors. (@prql-bot, #6769)
 - The Kate, nano and Emacs grammars highlight the `append`, `intersect`, `loop`
   and `remove` transforms, and the CodeMirror demo no longer offers `every`,
   `map` or `zip`, which aren't in the standard library, as completions.

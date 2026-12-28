@@ -55,6 +55,11 @@ pub struct Decl {
 
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<pl::Annotation>,
+
+    /// Whether a later column has the same name, so that only its full name
+    /// refers to this one
+    #[serde(skip)]
+    pub shadowed: bool,
 }
 
 /// The Declaration itself.
@@ -171,6 +176,7 @@ impl From<DeclKind> for Decl {
             declared_at: None,
             order: 0,
             annotations: Vec::new(),
+            shadowed: false,
         }
     }
 }
