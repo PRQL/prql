@@ -39,6 +39,8 @@
 - `alias.*` on an aliased subquery that joins several inputs, such as
   `from j = (from t | join u (==id)) | select {j.*}`, lists every input's
   columns rather than only the last input's wildcard. (@prql-bot, #6760)
+- A parse error at the end of input, such as an unclosed `{`, is labelled where
+  the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as
   `select {t.id, u.id, u.z}`, keeps both columns for later steps:
   `select !{u.z}` no longer drops `t.id`, and `t.id` no longer reports
