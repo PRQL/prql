@@ -231,8 +231,8 @@ fn prepare_expr_decl(value: Box<Expr>) -> DeclKind {
             let columns = (frame.columns.iter())
                 .map(|col| match col {
                     LineageColumn::All { .. } => TyTupleField::Wildcard(None),
-                    LineageColumn::Single { name, .. } => {
-                        TyTupleField::Single(name.as_ref().map(|n| n.name.clone()), None)
+                    LineageColumn::Single { .. } => {
+                        TyTupleField::Single(frame.relation_column_name(col), None)
                     }
                 })
                 .collect();

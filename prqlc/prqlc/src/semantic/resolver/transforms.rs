@@ -916,6 +916,7 @@ impl TransformCall {
 fn join(mut lhs: Lineage, rhs: Lineage) -> Lineage {
     lhs.columns.extend(rhs.columns);
     lhs.inputs.extend(rhs.inputs);
+    lhs.shadowed.extend(rhs.shadowed);
     lhs
 }
 
@@ -1157,13 +1158,25 @@ impl Lineage {
         let alias = expr.alias.as_ref().map(Ident::from_name);
         let name = alias.or_else(|| expr.kind.as_ident()?.clone().pop_front().1);
 
-        // remove names from columns with the same name
-        if name.is_some() {
+        // Columns with the same name lose it, unless their input tells them apart
+        if let Some(name) = &name {
             for c in &mut self.columns {
-                if let LineageColumn::Single { name: n, .. } = c {
-                    if n.as_ref().map(|i| &i.name) == name.as_ref().map(|i| &i.name) {
-                        *n = None;
+                let LineageColumn::Single {
+                    name: n,
+                    target_id,
+                    target_name,
+                } = c
+                else {
+                    continue;
+                };
+                match n {
+                    Some(n) if n.name != name.name => {}
+                    Some(n)
+                        if n.path != name.path && !n.path.is_empty() && !name.path.is_empty() =>
+                    {
+                        self.shadowed.insert((*target_id, target_name.clone()));
                     }
+                    _ => *n = None,
                 }
             }
         }
@@ -1204,6 +1217,24 @@ impl Lineage {
             }
         }
         excluded
+    }
+
+    /// The name of a column in the relation, as opposed to within the pipeline.
+    pub fn relation_column_name(&self, column: &LineageColumn) -> Option<String> {
+        let name = column.as_single()?.0.as_ref()?;
+        (!self.is_shadowed(column)).then(|| name.name.clone())
+    }
+
+    /// Whether `column` lost its short name to a column that is still here.
+    pub fn is_shadowed(&self, column: &LineageColumn) -> bool {
+        let lost_name = |c: &LineageColumn| {
+            c.as_single().is_some_and(|(_, target_id, target_name)| {
+                self.shadowed.contains(&(*target_id, target_name.clone()))
+            })
+        };
+        let short_name = |c: &LineageColumn| Some(c.as_single()?.0.as_ref()?.name.clone());
+        lost_name(column)
+            && (self.columns.iter()).any(|c| !lost_name(c) && short_name(c) == short_name(column))
     }
 
     pub fn find_input_by_name(&self, input_name: &str) -> Option<&LineageInput> {
@@ -1693,6 +1724,92 @@ mod tests {
             - Single: amount
             - Single: num_of_articles
             - Wildcard
+        ");
+    }
+
+    #[test]
+    fn test_select_same_named_columns_of_two_inputs() {
+        let compile = |steps: &str| {
+            let query = format!("from t | join u (==id) | select {{t.id, u.id, u.z}} | {steps}");
+            crate::tests::compile(&query).unwrap()
+        };
+
+        // both columns stay, and their full names refer to them
+        assert_snapshot!(compile("select !{u.z}"), @"
+        SELECT
+          t.id AS _expr_0,
+          u.id
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+        assert_snapshot!(compile("select {t.id}"), @"
+        SELECT
+          t.id
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+        assert_snapshot!(compile("sort {t.id} | take 2 | filter u.id > 1"), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            u.id AS _expr_0,
+            u.z
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+          ORDER BY
+            t.id
+          LIMIT
+            2
+        )
+        SELECT
+          id,
+          _expr_0,
+          z
+        FROM
+          table_0
+        WHERE
+          _expr_0 > 1
+        ORDER BY
+          id
+        ");
+
+        // the short name refers to the later one
+        assert_snapshot!(compile("filter id > 1"), @"
+        SELECT
+          t.id AS _expr_0,
+          u.id,
+          u.z
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        WHERE
+          u.id > 1
+        ");
+
+        // and so does the name in a relation that others read
+        assert_snapshot!(crate::tests::compile("
+        let j = (from t | join side:left u (==id) | select {t.id, u.id, u.z})
+        from j | select {id, z}
+        ").unwrap(), @"
+        WITH
+        j AS (
+          SELECT
+            t.id AS _expr_0,
+            u.id,
+            u.z
+          FROM
+            t
+            LEFT OUTER JOIN u ON t.id = u.id
+        )
+        SELECT
+          id,
+          z
+        FROM
+          j
         ");
     }
 }

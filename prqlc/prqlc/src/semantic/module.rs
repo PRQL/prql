@@ -232,6 +232,9 @@ impl Module {
             log::trace!("... result of redirect {redirect}: {r:?}");
             res.extend(r);
         }
+        if res.len() > 1 {
+            res.retain(|ident| !self.get(ident).is_some_and(|decl| decl.shadowed));
+        }
         res
     }
 
@@ -337,6 +340,7 @@ impl Module {
                         kind: DeclKind::Column(*target_id),
                         declared_at: None,
                         order: col_index + 1,
+                        shadowed: lineage.is_shadowed(column),
                         ..Default::default()
                     };
                     insert_possibly_shadowing_col(ns, &name.name, decl);
@@ -456,6 +460,7 @@ impl RootModule {
             declared_at: id,
             order: 0,
             annotations,
+            shadowed: false,
         };
         self.module.insert(ident, decl).unwrap();
         Ok(())

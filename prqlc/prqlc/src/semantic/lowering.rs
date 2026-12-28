@@ -783,9 +783,9 @@ impl Lowerer {
         for col in &lineage.columns {
             match col {
                 LineageColumn::Single {
-                    name,
                     target_id,
                     target_name,
+                    ..
                 } => {
                     let cid = self.lookup_cid(*target_id, target_name.as_ref())?;
 
@@ -795,7 +795,7 @@ impl Lowerer {
                         continue;
                     }
 
-                    let name = name.as_ref().map(|i| i.name.clone());
+                    let name = lineage.relation_column_name(col);
                     columns.push((RelationColumn::Single(name), cid));
                 }
                 LineageColumn::All { input_id, except } => {
