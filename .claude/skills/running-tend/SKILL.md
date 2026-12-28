@@ -114,6 +114,25 @@ dotnet test prqlc/bindings/dotnet -m:1
 Restore prints `NU1903` for `Newtonsoft.Json` 9.0.1, pulled in transitively by
 `Microsoft.NET.Test.Sdk`. It predates any change under review — don't chase it.
 
+## Verifying a change to a syntax grammar
+
+A grammar under `grammars/` whose tool isn't on `PATH` still has a way to be
+checked; find it before reporting the change as unverified.
+
+- **lezer and Raku** run in CI: the `test-grammars` job in
+  `.github/workflows/tests.yaml` builds and tests `grammars/prql-lezer/` and
+  runs `prove6 --lib t/` in `grammars/raku/` on any PR touching `grammars/`. Add
+  the cases to the grammar's tests and let that job be the check.
+- **Kate (`grammars/KSyntaxHighlighting/prql.xml`)** has no CI job, but
+  `kate-syntax-highlighter` installs without root. `apt-get download` the
+  `libkf5syntaxhighlighting-tools`, `libkf5syntaxhighlighting5` and
+  `libkf5syntaxhighlighting-data` packages plus whatever Qt5 libraries `ldd`
+  reports missing, unpack each with `dpkg -x <deb> root`, then run it with
+  `LD_LIBRARY_PATH=root/usr/lib/x86_64-linux-gnu`, `QT_QPA_PLATFORM=offscreen`,
+  and `XDG_DATA_HOME` pointing at a directory whose
+  `org.kde.syntax-highlighting/syntax/` holds the `prql.xml` under test. Run it
+  on the cases before and after the change.
+
 ## Verifying a change to compiler semantics
 
 A change to how `prqlc` resolves or lowers a query can return wrong rows while

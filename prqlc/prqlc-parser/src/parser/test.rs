@@ -32,23 +32,7 @@ macro_rules! parse_test {
             semantic_tokens
                 .as_slice()
                 .map_span(|simple_span: chumsky::span::SimpleSpan| {
-                    let start_idx = simple_span.start;
-                    let end_idx = simple_span.end;
-
-                    let start = semantic_tokens
-                        .get(start_idx)
-                        .map(|t| t.span.start)
-                        .unwrap_or(0);
-                    let end = semantic_tokens
-                        .get(end_idx.saturating_sub(1))
-                        .map(|t| t.span.end)
-                        .unwrap_or(start);
-
-                    $crate::span::Span {
-                        start,
-                        end,
-                        source_id: 0,
-                    }
+                    $crate::parser::token_span(&semantic_tokens, simple_span, 0)
                 });
 
         let (ast, errors) = $parser.parse(input).into_output_errors();

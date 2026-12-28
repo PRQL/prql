@@ -206,43 +206,48 @@ fn translate_select_pipeline(
     let (fetch, limit) = if ctx.dialect.use_fetch() {
         (limit.map(|l| fetch_of_i64(l, ctx)), None)
     } else {
+        let limit = match limit {
+            None if offset.is_some() => ctx.dialect.unbounded_limit(),
+            limit => limit,
+        };
         (None, limit.map(expr_of_i64))
     };
 
-    // If we have a FETCH we need to make sure that:
-    // - we have an OFFSET (set to 0)
-    // - we have an ORDER BY, where the dialect requires one alongside `FETCH`
-    //   (see https://stackoverflow.com/a/44919325)
-    if fetch.is_some() {
-        if offset.is_none() {
-            let kind = ExprKind::Literal(Literal::Integer(0));
-            let expr = Expr { kind, span: None };
-            offset = Some(sqlparser::ast::Offset {
-                value: translate_expr(expr, ctx)?.into_ast(),
-                rows: sqlparser::ast::OffsetRows::Rows,
-            })
-        }
-        if order_by.is_empty() && ctx.dialect.fetch_requires_order_by() {
-            // When DISTINCT is used, MSSQL requires ORDER BY items to appear
-            // in the SELECT list. Use the first column from the projection
-            // instead of (SELECT NULL).
-            let order_expr = is_distinct
-                .then(|| first_expr_from_projection(&projection))
-                .flatten()
-                .unwrap_or_else(|| {
-                    sql_ast::Expr::Value(
-                        sql_ast::Value::Placeholder("(SELECT NULL)".to_string()).into(),
-                    )
-                });
-            order_by.push(sql_ast::OrderByExpr {
-                expr: order_expr,
-                options: sqlparser::ast::OrderByOptions {
-                    sort: None,
-                    nulls_first: None,
-                },
-                with_fill: None,
+    // If we have a FETCH we need to make sure that we have an OFFSET (set to 0)
+    if fetch.is_some() && offset.is_none() {
+        let kind = ExprKind::Literal(Literal::Integer(0));
+        let expr = Expr { kind, span: None };
+        offset = Some(sqlparser::ast::Offset {
+            value: translate_expr(expr, ctx)?.into_ast(),
+            rows: sqlparser::ast::OffsetRows::Rows,
+        })
+    }
+    // An `OFFSET ... ROWS`, with or without a `FETCH`, needs an ORDER BY where
+    // the dialect requires one (see https://stackoverflow.com/a/44919325)
+    if ctx.dialect.use_fetch()
+        && offset.is_some()
+        && order_by.is_empty()
+        && ctx.dialect.fetch_requires_order_by()
+    {
+        // When DISTINCT is used, MSSQL requires ORDER BY items to appear
+        // in the SELECT list. Use the first column from the projection
+        // instead of (SELECT NULL).
+        let order_expr = is_distinct
+            .then(|| first_expr_from_projection(&projection))
+            .flatten()
+            .unwrap_or_else(|| {
+                sql_ast::Expr::Value(
+                    sql_ast::Value::Placeholder("(SELECT NULL)".to_string()).into(),
+                )
             });
-        }
+        order_by.push(sql_ast::OrderByExpr {
+            expr: order_expr,
+            options: sqlparser::ast::OrderByOptions {
+                sort: None,
+                nulls_first: None,
+            },
+            with_fill: None,
+        });
     }
 
     ctx.pop_query();
@@ -1066,6 +1071,68 @@ mod test {
         assert_snapshot!(crate::tests::compile(r#"from s"SELECT""#).unwrap_err(), @"
         Error: s-strings representing a table must start with `SELECT `
         ↳ Hint: this is a limitation by current compiler implementation
+        ");
+    }
+
+    #[test]
+    fn test_offset_without_limit() {
+        // SQLite, MySQL, BigQuery and Snowflake reject an `OFFSET` that
+        // doesn't follow a `LIMIT`
+        let unbounded = |target: &str| {
+            crate::tests::compile(&format!("prql target:sql.{target}\nfrom t | take 2..")).unwrap()
+        };
+        assert_snapshot!(unbounded("sqlite"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("mysql"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("bigquery"), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          9223372036854775807 OFFSET 1
+        ");
+        assert_snapshot!(unbounded("snowflake"), @r#"
+        SELECT
+          *
+        FROM
+          "t"
+        LIMIT
+          9223372036854775807 OFFSET 1
+        "#);
+
+        // other dialects keep the bare `OFFSET`
+        assert_snapshot!(unbounded("postgres"), @"
+        SELECT
+          *
+        FROM
+          t OFFSET 1
+        ");
+
+        // a bounded range keeps its own `LIMIT`
+        assert_snapshot!(crate::tests::compile(r#"
+        prql target:sql.sqlite
+        from t | take 2..4
+        "#).unwrap(), @"
+        SELECT
+          *
+        FROM
+          t
+        LIMIT
+          3 OFFSET 1
         ");
     }
 }

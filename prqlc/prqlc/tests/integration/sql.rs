@@ -2839,7 +2839,11 @@ fn test_take_mssql() {
     SELECT
       *
     FROM
-      tracks OFFSET 2 ROWS
+      tracks
+    ORDER BY
+      (
+        SELECT
+          NULL) OFFSET 2 ROWS
     ");
 }
 

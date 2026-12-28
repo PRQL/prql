@@ -110,6 +110,20 @@ fn test_errors() {
 }
 
 #[test]
+fn test_error_at_end_of_input() {
+    // An error at the end of input points there, not at the whole source.
+    assert_snapshot!(compile("from x\nderive y = 1\nselect {a").unwrap_err(), @"
+    Error:
+       ╭─[ :3:10 ]
+       │
+     3 │ select {a
+       │          │
+       │          ╰─ Expected one of array, doc comment, interpolated string, new line, something else or tuple, but didn't find anything before the end.
+    ───╯
+    ");
+}
+
+#[test]
 fn test_union_all_sqlite() {
     // TODO: `SQLiteDialect` would be better as `sql.sqlite` or `sqlite`.
     assert_snapshot!(compile(r###"

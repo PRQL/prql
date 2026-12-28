@@ -18,6 +18,8 @@ int main() {
 
   CompileResult res = compile(prql_query, nullptr);
   print_result(res);
+  if (res.messages_len != 0)
+    return 1;
   result_destroy(res);
 
   return 0;
