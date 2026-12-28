@@ -39,6 +39,11 @@
 - `alias.*` on an aliased subquery that joins several inputs, such as
   `from j = (from t | join u (==id)) | select {j.*}`, lists every input's
   columns rather than only the last input's wildcard. (@prql-bot, #6760)
+- A `select` listing same-named columns of two inputs, such as
+  `select {t.id, u.id, u.z}`, keeps both columns for later steps:
+  `select !{u.z}` no longer drops `t.id`, and `t.id` no longer reports
+  `Unknown name`. An unqualified `id` still refers to the later column.
+  (@prql-bot, #6747)
 - A relation that repeats a column, such as two wildcards or a named column
   repeating another input's, no longer has that column output twice when it is
   read through a `let` or a joined subquery. A wildcard over a joined subquery

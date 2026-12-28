@@ -48,7 +48,9 @@ frames:
 - - 1:217-271
   - columns:
     - !Single
-      name: null
+      name:
+      - e
+      - first_name
       target_id: 33
       target_name: null
     - !Single
