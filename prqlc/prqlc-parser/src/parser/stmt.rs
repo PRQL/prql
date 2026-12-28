@@ -476,7 +476,7 @@ mod tests {
             Error {
                 kind: Error,
                 span: Some(
-                    0:0-73,
+                    0:73-73,
                 ),
                 reason: Simple(
                     "Expected one of enum definition, import statement, module definition, new line, pipeline, something else, type definition or variable definition, but didn't find anything before the end.",
