@@ -848,4 +848,23 @@ mod test {
           INNER JOIN table_0 ON v.z = table_0.z
         ");
     }
+
+    #[test]
+    fn test_aliased_join_wildcard_excludes_inferred_column() {
+        // `j` has one `id`, from `t`, but the shared namespace infers `j.id`
+        // into `u`, the last input
+        let query = "
+        prql target:sql.duckdb
+        from j = (from t | join u (==id) | select !{u.id})
+        select !{j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.* EXCLUDE (id),
+          u.* EXCLUDE (id)
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
 }

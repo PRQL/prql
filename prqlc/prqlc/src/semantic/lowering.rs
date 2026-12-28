@@ -1535,7 +1535,7 @@ mod test {
         )
         SELECT
           v.*,
-          table_0.*
+          table_0.* EXCLUDE (id)
         FROM
           v
           INNER JOIN table_0 ON v.z = table_0.z

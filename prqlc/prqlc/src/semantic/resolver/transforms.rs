@@ -1083,13 +1083,16 @@ impl Lineage {
                                     // The inputs of an aliased subquery share its alias, so
                                     // the name alone doesn't say which input's wildcard
                                     // covers the column: only the input it resolved to does.
+                                    // A column inferred into the shared namespace resolves to
+                                    // the input its template names, though it could be in any
+                                    // of their wildcards.
                                     let shares_name = (self.inputs.iter())
                                         .filter(|i| i.name == input.name)
                                         .count()
                                         > 1;
-                                    if ex_input_name == &input.name
-                                        && (!shares_name || *e_tid == input_id)
-                                    {
+                                    let inferred = (self.find_input(*e_tid))
+                                        .is_some_and(|i| i.name == input.name);
+                                    if ex_input_name == &input.name && (!shares_name || inferred) {
                                         except.insert(name.name.clone());
                                     }
                                 }
