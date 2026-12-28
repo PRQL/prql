@@ -25,6 +25,12 @@ pub struct Lineage {
     /// renaming the relation moves all of its columns under the new name.
     #[serde(skip)]
     pub input_refs: HashMap<usize, usize>,
+
+    /// The target of each column whose name a later column of another input has
+    /// too, as `t.id` in `select {t.id, u.id}`. Its full name still refers to
+    /// it, but `id` refers to the later one, and so does `id` of the relation.
+    #[serde(skip)]
+    pub shadowed: HashSet<(usize, Option<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
