@@ -1,12 +1,35 @@
-use prqlc::pr::{ExprKind, Stmt, StmtKind, TyKind, VarDefKind};
+use prqlc::pr::{Expr, ExprKind, Stmt, StmtKind, TyKind, VarDefKind};
 use prqlc::utils::escape_html;
 
 /// Whether a statement is a `let` function definition that gets its own
 /// documentation section. The Functions index and the detail sections must
 /// agree on this predicate; otherwise the index links to anchors that the
 /// detail loop never emits (dangling links for `main` pipelines etc.).
+/// A `let` bound to anything other than a function, such as `let a = 5`, is
+/// not a function and isn't listed.
 fn is_documented_function(stmt: &Stmt) -> bool {
-    matches!(&stmt.kind, StmtKind::VarDef(var_def) if var_def.kind == VarDefKind::Let)
+    matches!(
+        &stmt.kind,
+        StmtKind::VarDef(var_def)
+            if var_def.kind == VarDefKind::Let
+                && matches!(var_def.value.as_deref(), Some(Expr { kind: ExprKind::Func(_), .. }))
+    )
+}
+
+/// The anchor a Markdown renderer gives a heading, following GitHub's rules:
+/// lowercase, spaces become `-`, and punctuation other than `-` and `_` is
+/// dropped. So `### my f` is linked as `#my-f`.
+fn markdown_anchor(heading: &str) -> String {
+    heading
+        .trim()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Generate HTML documentation.
@@ -71,9 +94,9 @@ pub fn generate_html_docs(stmts: Vec<Stmt>) -> String {
         {
             let type_def = stmt.kind.as_type_def().unwrap();
             docs.push_str(&format!(
-                "  <li><code>{}</code> – {}</li>\n",
+                "  <li><code>{}</code> – <code>{}</code></li>\n",
                 escape_html(&type_def.name),
-                escape_html(&format!("{:?}", type_def.value.kind))
+                escape_html(&prqlc::internal::ty_to_prql(&type_def.value))
             ));
         }
         docs.push_str("</ul>\n");
@@ -113,55 +136,49 @@ pub fn generate_html_docs(stmts: Vec<Stmt>) -> String {
         }
 
         if let Some(expr) = &var_def.value {
-            match &expr.kind {
-                ExprKind::Func(func) => {
-                    if !func.params.is_empty() {
-                        docs.push_str("  <h4 class=\"h6\">Parameters</h4>\n");
-                        docs.push_str("  <ul>\n");
-                        for param in &func.params {
+            if let ExprKind::Func(func) = &expr.kind {
+                if !func.params.is_empty() {
+                    docs.push_str("  <h4 class=\"h6\">Parameters</h4>\n");
+                    docs.push_str("  <ul>\n");
+                    for param in &func.params {
+                        docs.push_str(&format!(
+                            "    <li><var>{}</var></li>\n",
+                            escape_html(&param.name)
+                        ));
+                    }
+                    docs.push_str("  </ul>\n");
+                }
+
+                if !func.named_params.is_empty() {
+                    docs.push_str("  <h4 class=\"h6\">Named parameters</h4>\n");
+                    docs.push_str("  <ul>\n");
+                    for param in &func.named_params {
+                        docs.push_str(&format!(
+                            "    <li><var>{}</var></li>\n",
+                            escape_html(&param.name)
+                        ));
+                    }
+                    docs.push_str("  </ul>\n");
+                }
+
+                if let Some(return_ty) = &func.return_ty {
+                    docs.push_str("  <h4 class=\"h6\">Returns</h4>\n");
+                    match &return_ty.kind {
+                        TyKind::Ident(ident) => {
                             docs.push_str(&format!(
-                                "    <li><var>{}</var></li>\n",
-                                escape_html(&param.name)
+                                "  <p><code>{}</code></p>\n",
+                                escape_html(&ident.name)
                             ));
                         }
-                        docs.push_str("  </ul>\n");
-                    }
-
-                    if !func.named_params.is_empty() {
-                        docs.push_str("  <h4 class=\"h6\">Named parameters</h4>\n");
-                        docs.push_str("  <ul>\n");
-                        for param in &func.named_params {
+                        TyKind::Primitive(primitive) => {
                             docs.push_str(&format!(
-                                "    <li><var>{}</var></li>\n",
-                                escape_html(&param.name)
+                                "  <p><code>{}</code></p>\n",
+                                escape_html(&primitive.to_string())
                             ));
                         }
-                        docs.push_str("  </ul>\n");
-                    }
-
-                    if let Some(return_ty) = &func.return_ty {
-                        docs.push_str("  <h4 class=\"h6\">Returns</h4>\n");
-                        match &return_ty.kind {
-                            TyKind::Ident(ident) => {
-                                docs.push_str(&format!(
-                                    "  <p><code>{}</code></p>\n",
-                                    escape_html(&ident.name)
-                                ));
-                            }
-                            TyKind::Primitive(primitive) => {
-                                docs.push_str(&format!(
-                                    "  <p><code>{}</code></p>\n",
-                                    escape_html(&primitive.to_string())
-                                ));
-                            }
-                            _ => docs.push_str("  <p class=\"text-danger\">Not implemented</p>\n"),
-                        }
+                        _ => docs.push_str("  <p class=\"text-danger\">Not implemented</p>\n"),
                     }
                 }
-                ExprKind::Pipeline(_) => {
-                    docs.push_str("  <p>There is a pipeline.</p>\n");
-                }
-                _ => (),
             }
         }
 
@@ -189,7 +206,11 @@ Generated with [prqlc](https://prql-lang.org/) {}.
     docs.push_str("## Functions\n");
     for stmt in stmts.iter().filter(|stmt| is_documented_function(stmt)) {
         let var_def = stmt.kind.as_var_def().unwrap();
-        docs.push_str(&format!("* [{}](#{})\n", var_def.name, var_def.name));
+        docs.push_str(&format!(
+            "* [{}](#{})\n",
+            var_def.name,
+            markdown_anchor(&var_def.name)
+        ));
     }
     docs.push('\n');
 
@@ -212,8 +233,9 @@ Generated with [prqlc](https://prql-lang.org/) {}.
         {
             let type_def = stmt.kind.as_type_def().unwrap();
             docs.push_str(&format!(
-                "* `{}` – {:?}\n",
-                type_def.name, type_def.value.kind
+                "* `{}` – `{}`\n",
+                type_def.name,
+                prqlc::internal::ty_to_prql(&type_def.value)
             ));
         }
         docs.push('\n');
@@ -249,42 +271,36 @@ Generated with [prqlc](https://prql-lang.org/) {}.
         docs.push('\n');
 
         if let Some(expr) = &var_def.value {
-            match &expr.kind {
-                ExprKind::Func(func) => {
-                    if !func.params.is_empty() {
-                        docs.push_str("#### Parameters\n");
-                        for param in &func.params {
-                            docs.push_str(&format!("* *{}*\n", param.name));
-                        }
-                        docs.push('\n');
-                    }
-
-                    if !func.named_params.is_empty() {
-                        docs.push_str("#### Named parameters\n");
-                        for param in &func.named_params {
-                            docs.push_str(&format!("* *{}*\n", param.name));
-                        }
-                        docs.push('\n');
-                    }
-
-                    if let Some(return_ty) = &func.return_ty {
-                        docs.push_str("#### Returns\n");
-                        match &return_ty.kind {
-                            TyKind::Ident(ident) => {
-                                docs.push_str(&format!("`{}`\n", ident.name));
-                            }
-                            TyKind::Primitive(primitive) => {
-                                docs.push_str(&format!("`{primitive}`\n"));
-                            }
-                            _ => docs.push_str("Not implemented\n"),
-                        }
+            if let ExprKind::Func(func) = &expr.kind {
+                if !func.params.is_empty() {
+                    docs.push_str("#### Parameters\n");
+                    for param in &func.params {
+                        docs.push_str(&format!("* *{}*\n", param.name));
                     }
                     docs.push('\n');
                 }
-                ExprKind::Pipeline(_) => {
-                    docs.push_str("There is a pipeline.\n");
+
+                if !func.named_params.is_empty() {
+                    docs.push_str("#### Named parameters\n");
+                    for param in &func.named_params {
+                        docs.push_str(&format!("* *{}*\n", param.name));
+                    }
+                    docs.push('\n');
                 }
-                _ => (),
+
+                if let Some(return_ty) = &func.return_ty {
+                    docs.push_str("#### Returns\n");
+                    match &return_ty.kind {
+                        TyKind::Ident(ident) => {
+                            docs.push_str(&format!("`{}`\n", ident.name));
+                        }
+                        TyKind::Primitive(primitive) => {
+                            docs.push_str(&format!("`{primitive}`\n"));
+                        }
+                        _ => docs.push_str("Not implemented\n"),
+                    }
+                }
+                docs.push('\n');
             }
         }
     }
