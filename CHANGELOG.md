@@ -43,6 +43,8 @@
   Functions, links Markdown index entries to their headings' anchors (`#my-f`
   for `` `my f` ``), and writes types as PRQL, such as `{a = int}`, rather than
   as their internal debug form. (@prql-bot, #6780)
+- The `prqlc compile --debug-log` HTML page no longer drops a named argument
+  called `ty`. (@prql-bot, #6782)
 - `prqlc fmt` no longer panics on a statement longer than about 44,000
   characters, and keeps the backticks on a declared or aliased name `` `*` ``.
   (@prql-bot, #6775)
