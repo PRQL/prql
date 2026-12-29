@@ -36,6 +36,8 @@
 
 **Fixes**:
 
+- Identifiers that are MySQL reserved words, such as `keys` or `usage`, are
+  quoted on `sql.mysql`. (@akhandagrwl-29, #6778)
 - A parse error at the end of input, such as an unclosed `{`, is labelled where
   the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as

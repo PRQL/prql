@@ -20,6 +20,7 @@ pub(super) fn is_keyword(ident: &str, dialect: &Dialect) -> bool {
 
 fn dialect_keywords(dialect: &Dialect) -> &'static HashSet<&'static str> {
     match dialect {
+        Dialect::MySql => mysql_keywords(),
         Dialect::Redshift => redshift_keywords(),
         _ => empty_keywords(),
     }
@@ -35,6 +36,15 @@ fn redshift_keywords() -> &'static HashSet<&'static str> {
     REDSHIFT.get_or_init(|| {
         let mut m = HashSet::new();
         m.extend(REDSHIFT_KEYWORDS);
+        m
+    })
+}
+
+fn mysql_keywords() -> &'static HashSet<&'static str> {
+    static MYSQL: OnceLock<HashSet<&str>> = OnceLock::new();
+    MYSQL.get_or_init(|| {
+        let mut m = HashSet::new();
+        m.extend(MYSQL_KEYWORDS);
         m
     })
 }
@@ -515,6 +525,179 @@ const BIGQUERY_KEYWORDS: &[&str] = &[
     "WITHIN",
 ];
 
+// Source reserved keywords from MySQL, versions 5.6 to 8.3
+// https://dev.mysql.com/doc/refman/8.0/en/keywords.html
+// Only including keywords that are NOT in the common SQL keywords above
+const MYSQL_KEYWORDS: &[&str] = &[
+    "ACCESSIBLE",
+    "ADMIN",
+    "ASENSITIVE",
+    "BIGINT",
+    "BLOB",
+    "CALL",
+    "CHANGE",
+    "CHAR",
+    "CHARACTER",
+    "CONDITION",
+    "CONTINUE",
+    "CONVERT",
+    "CUME_DIST",
+    "CURSOR",
+    "DATABASES",
+    "DAY_HOUR",
+    "DAY_MICROSECOND",
+    "DAY_MINUTE",
+    "DAY_SECOND",
+    "DEC",
+    "DECIMAL",
+    "DECLARE",
+    "DELAYED",
+    "DENSE_RANK",
+    "DETERMINISTIC",
+    "DISTINCTROW",
+    "DIV",
+    "DOUBLE",
+    "DUAL",
+    "ELSEIF",
+    "EMPTY",
+    "ENCLOSED",
+    "ESCAPED",
+    "EXIT",
+    "FIRST_VALUE",
+    "FLOAT",
+    "FLOAT4",
+    "FLOAT8",
+    "FORCE",
+    "FULLTEXT",
+    "FUNCTION",
+    "GENERAL",
+    "GET",
+    "GET_MASTER_PUBLIC_KEY",
+    "HIGH_PRIORITY",
+    "HOUR_MICROSECOND",
+    "HOUR_MINUTE",
+    "HOUR_SECOND",
+    "IGNORE_SERVER_IDS",
+    "INFILE",
+    "INOUT",
+    "INSENSITIVE",
+    "INT",
+    "INT1",
+    "INT2",
+    "INT3",
+    "INT4",
+    "INT8",
+    "INTEGER",
+    "IO_AFTER_GTIDS",
+    "IO_BEFORE_GTIDS",
+    "ITERATE",
+    "JSON_TABLE",
+    "KEYS",
+    "KILL",
+    "LAG",
+    "LAST_VALUE",
+    "LEAD",
+    "LEAVE",
+    "LINEAR",
+    "LINES",
+    "LOAD",
+    "LOCK",
+    "LONG",
+    "LONGBLOB",
+    "LONGTEXT",
+    "LOOP",
+    "LOW_PRIORITY",
+    "MASTER_BIND",
+    "MASTER_HEARTBEAT_PERIOD",
+    "MASTER_SSL_VERIFY_SERVER_CERT",
+    "MAXVALUE",
+    "MEDIUMBLOB",
+    "MEDIUMINT",
+    "MEDIUMTEXT",
+    "MEMBER",
+    "MIDDLEINT",
+    "MINUTE_MICROSECOND",
+    "MINUTE_SECOND",
+    "MOD",
+    "MODIFIES",
+    "NO_WRITE_TO_BINLOG",
+    "NTH_VALUE",
+    "NTILE",
+    "NUMERIC",
+    "OPTIMIZE",
+    "OPTIMIZER_COSTS",
+    "OPTION",
+    "OPTIONALLY",
+    "OUT",
+    "OUTFILE",
+    "PARALLEL",
+    "PARSE_GCOL_EXPR",
+    "PERCENT_RANK",
+    "PERSIST",
+    "PERSIST_ONLY",
+    "PRECISION",
+    "PROCEDURE",
+    "PURGE",
+    "RANK",
+    "READ",
+    "READS",
+    "READ_WRITE",
+    "REAL",
+    "REPEAT",
+    "REQUIRE",
+    "RESIGNAL",
+    "RETURN",
+    "REVOKE",
+    "RLIKE",
+    "ROLE",
+    "ROW_NUMBER",
+    "SCHEMA",
+    "SCHEMAS",
+    "SECOND_MICROSECOND",
+    "SENSITIVE",
+    "SEPARATOR",
+    "SIGNAL",
+    "SLOW",
+    "SMALLINT",
+    "SPATIAL",
+    "SPECIFIC",
+    "SQL",
+    "SQLEXCEPTION",
+    "SQLSTATE",
+    "SQLWARNING",
+    "SQL_AFTER_GTIDS",
+    "SQL_BEFORE_GTIDS",
+    "SQL_BIG_RESULT",
+    "SQL_CALC_FOUND_ROWS",
+    "SQL_SMALL_RESULT",
+    "SSL",
+    "STARTING",
+    "STORED",
+    "STRAIGHT_JOIN",
+    "SYSTEM",
+    "TERMINATED",
+    "TINYBLOB",
+    "TINYINT",
+    "TINYTEXT",
+    "UNDO",
+    "UNLOCK",
+    "UNSIGNED",
+    "USAGE",
+    "USE",
+    "UTC_DATE",
+    "UTC_TIME",
+    "UTC_TIMESTAMP",
+    "VARBINARY",
+    "VARCHAR",
+    "VARCHARACTER",
+    "VARYING",
+    "WHILE",
+    "WRITE",
+    "XOR",
+    "YEAR_MONTH",
+    "ZEROFILL",
+];
+
 // Source reserved keywords from Amazon Redshift
 // https://docs.aws.amazon.com/redshift/latest/dg/r_pg_keywords.html
 // Only including keywords that are NOT in the common SQL keywords above
@@ -581,4 +764,30 @@ fn test_sql_keywords() {
     assert!(is_keyword("time", &Dialect::Redshift));
     assert!(!is_keyword("time", &Dialect::Postgres));
     assert!(!is_keyword("time", &Dialect::Generic));
+    // MySQL-specific keywords should only be keywords for MySQL
+    assert!(is_keyword("rank", &Dialect::MySql));
+    assert!(is_keyword("keys", &Dialect::MySql));
+    assert!(is_keyword("usage", &Dialect::MySql));
+    assert!(!is_keyword("rank", &Dialect::Postgres));
+    assert!(!is_keyword("keys", &Dialect::Generic));
+}
+
+#[test]
+fn test_mysql_keywords_are_quoted() {
+    // MySQL rejects reserved words such as `KEYS`, `USAGE` and `REAL` as bare
+    // identifiers, so they need backticks there.
+    let query = r#"
+    prql target:sql.mysql
+    from keys
+    select {usage, real, name}
+    "#;
+
+    insta::assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+    SELECT
+      `usage`,
+      `real`,
+      name
+    FROM
+      `keys`
+    ");
 }
