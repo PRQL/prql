@@ -426,6 +426,9 @@ fn write_json_ast_node<W: Write>(
                     && !is_node_contents
                     && !properties.contains_key("id")
                     && !properties.contains_key("span")
+                    // `write_ast_node_from_object` takes `ty` as the node's
+                    // type, so a lone `ty:` named argument would vanish.
+                    && !properties.contains_key("ty")
                     && properties.values().next().unwrap().is_object());
             if is_ast_node {
                 return write_ast_node_from_object(w, properties);
@@ -437,13 +440,18 @@ fn write_json_ast_node<W: Write>(
                 // argument becomes a key of `FuncCall::named_args`.
                 let key_escaped = escape_html(&key);
                 if key == "ty" || key == "return_ty" {
-                    // special case for better type printing
-                    let ty_json = value.to_string();
-                    if let Ok(ty) = serde_json::from_str::<pr::Ty>(&ty_json) {
+                    // Special case for better type printing. A `ty:` named
+                    // argument also lands here, carrying an expression rather
+                    // than a type, so only a value that is a type (or an
+                    // absent one) takes this path.
+                    if value.is_null() {
+                        continue;
+                    }
+                    if let Ok(ty) = serde_json::from_value::<pr::Ty>(value.clone()) {
                         let ty_prql = escape_html(&codegen::write_ty(&ty));
                         write!(w, r#"<span>{key_escaped}: {ty_prql}</span>"#)?;
+                        continue;
                     }
-                    continue;
                 }
 
                 write!(w, r#"<span>{key_escaped}: </span><div class="json-value">"#)?;
@@ -1002,6 +1010,50 @@ mod tests {
         </content></details></div>
         <span>span: </span><div class="json-value"><details class=ast-node open tabindex=2><summary class=header><h2 class=clickable>Literal</h2><span class="span">1:58-59</span></summary><content class="contents indent"><div class="json-object">
         <span>Integer: </span><div class="json-value">2</div>
+        </div>
+        </content></details></div>
+        </div>
+        "#);
+    }
+
+    /// A named argument called `ty` (or `return_ty`) carries an expression,
+    /// not a type, so it renders like any other argument.
+    #[test]
+    fn named_args_called_ty() {
+        let mut w = String::new();
+        write_json_ast_node(
+            &mut w,
+            serde_json::json!({
+                "ty": {"Literal": {"Integer": 5}, "span": "1:56-57"},
+                "other": {"Literal": {"Integer": 6}, "span": "1:58-59"},
+            }),
+            false,
+        )
+        .unwrap();
+        assert_snapshot!(w, @r#"
+        <div class="json-object">
+        <span>other: </span><div class="json-value"><details class=ast-node open tabindex=2><summary class=header><h2 class=clickable>Literal</h2><span class="span">1:58-59</span></summary><content class="contents indent"><div class="json-object">
+        <span>Integer: </span><div class="json-value">6</div>
+        </div>
+        </content></details></div>
+        <span>ty: </span><div class="json-value"><details class=ast-node open tabindex=2><summary class=header><h2 class=clickable>Literal</h2><span class="span">1:56-57</span></summary><content class="contents indent"><div class="json-object">
+        <span>Integer: </span><div class="json-value">5</div>
+        </div>
+        </content></details></div>
+        </div>
+        "#);
+
+        let mut w_single = String::new();
+        write_json_ast_node(
+            &mut w_single,
+            serde_json::json!({"ty": {"Literal": {"Integer": 5}, "span": "1:56-57"}}),
+            false,
+        )
+        .unwrap();
+        assert_snapshot!(w_single, @r#"
+        <div class="json-object">
+        <span>ty: </span><div class="json-value"><details class=ast-node open tabindex=2><summary class=header><h2 class=clickable>Literal</h2><span class="span">1:56-57</span></summary><content class="contents indent"><div class="json-object">
+        <span>Integer: </span><div class="json-value">5</div>
         </div>
         </content></details></div>
         </div>

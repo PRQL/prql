@@ -664,6 +664,39 @@ fn no_prql_files() {
 }
 
 #[test]
+fn lex_error_location() {
+    // A lex error points at its location, as it does under `compile`.
+    assert_cmd_snapshot!(prqlc_command().args(["lex"]).pass_stdin(r#"from x | "abc"#), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+
+    ----- stderr -----
+    Error:
+       ╭─[ :1:10 ]
+       │
+     1 │ from x | "abc
+       │          ┬
+       │          ╰── unexpected '"'
+    ───╯
+    "#);
+    assert_cmd_snapshot!(prqlc_command().args(["experimental", "highlight"]).pass_stdin(r#"from x | "abc"#), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+
+    ----- stderr -----
+    Error:
+       ╭─[ :1:10 ]
+       │
+     1 │ from x | "abc
+       │          ┬
+       │          ╰── unexpected '"'
+    ───╯
+    "#);
+}
+
+#[test]
 fn lex() {
     assert_cmd_snapshot!(prqlc_command().args(["lex"]).pass_stdin("from tracks"), @"
     success: true
