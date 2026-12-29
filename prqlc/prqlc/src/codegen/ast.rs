@@ -9,7 +9,7 @@ use crate::codegen::SeparatedExprs;
 use crate::pr;
 
 pub(crate) fn write_expr(expr: &pr::Expr) -> String {
-    expr.write(WriteOpt::new_width(u16::MAX)).unwrap()
+    expr.write(WriteOpt::new_width(usize::MAX)).unwrap()
 }
 
 /// Writes an expr in a position the parser reads as a plain expression rather
@@ -335,7 +335,7 @@ fn can_bind_left(expr: &pr::ExprKind) -> bool {
 impl WriteSource for pr::Ident {
     fn write(&self, mut opt: WriteOpt) -> Option<String> {
         let width = self.path.iter().map(|p| p.len() + 1).sum::<usize>() + self.name.len();
-        opt.consume_width(width as u16)?;
+        opt.consume_width(width)?;
 
         Some(write_ident(self))
     }
@@ -352,7 +352,13 @@ fn write_ident(ident: &pr::Ident) -> String {
         r += &write_ident_part(part);
         r += ".";
     }
-    r += &write_ident_part(&ident.name);
+    // The parser reads a final `*` and `` `*` `` as the same wildcard, so it
+    // stays bare here; anywhere else `write_ident_part` quotes it.
+    if ident.name == "*" {
+        r += "*";
+    } else {
+        r += &write_ident_part(&ident.name);
+    }
     r
 }
 
@@ -362,11 +368,10 @@ fn valid_prql_ident() -> &'static Regex {
         // Mirrors `ident_part()` in the lexer, minus its acceptance of
         // non-ASCII alphabetics — quoting one of those is merely noisy, while
         // leaving a name bare that the lexer won't accept breaks the output.
-        // `*` is here because `write_ident` uses this for `a.*`.
         //
         // Pomsky expression (regex is to Pomsky what SQL is to PRQL):
-        // ^ ('*' | [ascii_alpha '_'] [ascii_alpha ascii_digit '_']* ) $
-        Regex::new(r"^(?:\*|[a-zA-Z_][a-zA-Z0-9_]*)$").unwrap()
+        // ^ [ascii_alpha '_'] [ascii_alpha ascii_digit '_']* $
+        Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*$").unwrap()
     })
 }
 
@@ -960,6 +965,26 @@ let `case` = 5
         assert_is_formatted("from t\nselect {`a$b`}");
         assert_is_formatted("from t\nselect {x = t.`$foo`}");
         assert_is_formatted("let `$foo` = 5");
+    }
+
+    /// A name `*` keeps its backticks where it's declared or used as an alias:
+    /// `let * = 5` and `derive {* = 1}` don't parse. A final `*` in a
+    /// reference stays bare, since the parser reads `` t.`*` `` as `t.*`.
+    #[test]
+    fn test_quoted_star_name() {
+        assert_is_formatted("let `*` = 5");
+        assert_is_formatted("from t\nderive {`*` = 1}");
+        assert_is_formatted("from t\nselect {t.*}");
+    }
+
+    /// Widths used to be `u16`, so a statement longer than about 44k chars
+    /// overflowed while `write_or_expand` widened the line to fit it, and
+    /// `prqlc fmt` panicked.
+    #[test]
+    fn test_very_long_literal() {
+        let query = format!("let a = \"{}\"\n", "x".repeat(50_000));
+        let pl = crate::prql_to_pl(&query).unwrap();
+        assert_eq!(crate::pl_to_prql(&pl).unwrap(), query);
     }
 
     /// Named arguments need their backticks too. Unlike the declaration names

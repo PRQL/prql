@@ -39,6 +39,9 @@
 - `alias.*` on an aliased subquery that joins several inputs, such as
   `from j = (from t | join u (==id)) | select {j.*}`, lists every input's
   columns rather than only the last input's wildcard. (@prql-bot, #6760)
+- `prqlc fmt` no longer panics on a statement longer than about 44,000
+  characters, and keeps the backticks on a declared or aliased name `` `*` ``.
+  (@prql-bot, #6775)
 - A parse error at the end of input, such as an unclosed `{`, is labelled where
   the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as
