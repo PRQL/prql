@@ -36,6 +36,10 @@
 
 **Fixes**:
 
+- `prqlc experimental doc` lists only `let`s bound to a function under
+  Functions, links Markdown index entries to their headings' anchors (`#my-f`
+  for `` `my f` ``), and writes types as PRQL, such as `{a = int}`, rather than
+  as their internal debug form. (@prql-bot, #6780)
 - `prqlc fmt` no longer panics on a statement longer than about 44,000
   characters, and keeps the backticks on a declared or aliased name `` `*` ``.
   (@prql-bot, #6775)
