@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- `prqlc lex` and `prqlc experimental highlight` show a lex error with its
+  source location, as `prqlc compile` does, rather than a bare message.
+  (@prql-bot, #6781)
 - A parse error at the end of input, such as an unclosed `{`, is labelled where
   the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as
