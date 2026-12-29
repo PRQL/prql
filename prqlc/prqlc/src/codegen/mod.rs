@@ -34,7 +34,7 @@ pub trait WriteSource {
             if let Some(s) = self.write(opt.clone()) {
                 return s;
             } else {
-                opt.max_width += opt.max_width / 2;
+                opt.max_width = opt.max_width.saturating_add((opt.max_width / 2).max(1));
                 opt.reset_line();
             }
         }
@@ -53,13 +53,13 @@ pub struct WriteOpt {
     pub tab: &'static str,
 
     /// Maximum number of characters per line
-    pub max_width: u16,
+    pub max_width: usize,
 
     /// Current indent used when emitting lines
-    pub indent: u16,
+    pub indent: usize,
 
     /// Current remaining number of characters in line
-    pub rem_width: u16,
+    pub rem_width: usize,
 
     /// Strength of the context
     /// For top-level exprs or exprs in parenthesis, this will be 0.
@@ -101,7 +101,7 @@ impl Default for WriteOpt {
 }
 
 impl WriteOpt {
-    fn new_width(max_width: u16) -> Self {
+    fn new_width(max_width: usize) -> Self {
         WriteOpt {
             max_width,
             rem_width: max_width,
@@ -109,13 +109,13 @@ impl WriteOpt {
         }
     }
 
-    fn consume_width(&mut self, width: u16) -> Option<()> {
+    fn consume_width(&mut self, width: usize) -> Option<()> {
         self.rem_width = self.rem_width.checked_sub(width)?;
         Some(())
     }
 
     fn reset_line(&mut self) -> Option<()> {
-        let ident = self.tab.len() as u16 * self.indent;
+        let ident = self.tab.len() * self.indent;
         self.rem_width = self.max_width.checked_sub(ident)?;
         Some(())
     }
@@ -127,12 +127,12 @@ impl WriteOpt {
         } else {
             source.as_ref().len()
         };
-        self.consume_width(width as u16)?;
+        self.consume_width(width)?;
         Some(source)
     }
 
     fn write_indent(&self) -> String {
-        self.tab.repeat(self.indent as usize)
+        self.tab.repeat(self.indent)
     }
 }
 
@@ -166,7 +166,7 @@ impl<T: WriteSource> WriteSource for SeparatedExprs<'_, T> {
                 r += "\n";
                 r += &opt.write_indent();
                 opt.reset_line()?;
-                opt.rem_width.checked_sub(self.line_end.len() as u16)?;
+                opt.rem_width.checked_sub(self.line_end.len())?;
 
                 r += &expr.write(opt.clone())?;
                 r += self.line_end;
@@ -189,13 +189,13 @@ impl<T: WriteSource> SeparatedExprs<'_, T> {
             if expr.contains('\n') {
                 return None;
             }
-            opt.consume_width(expr.len() as u16)?;
+            opt.consume_width(expr.len())?;
 
             exprs.push(expr);
         }
 
         let separators = self.inline.len() * exprs.len().saturating_sub(1);
-        opt.consume_width(separators as u16)?;
+        opt.consume_width(separators)?;
 
         Some(exprs.join(self.inline))
     }

@@ -38,6 +38,9 @@
 
 - The `prqlc compile --debug-log` HTML page no longer drops a named argument
   called `ty`. (@prql-bot, #6782)
+- `prqlc fmt` no longer panics on a statement longer than about 44,000
+  characters, and keeps the backticks on a declared or aliased name `` `*` ``.
+  (@prql-bot, #6775)
 - A parse error at the end of input, such as an unclosed `{`, is labelled where
   the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as
