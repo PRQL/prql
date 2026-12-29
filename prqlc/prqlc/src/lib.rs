@@ -510,6 +510,11 @@ impl<S: ToString> From<S> for SourceTree {
 pub mod internal {
     use super::*;
 
+    /// Write a type as PRQL source, such as `{a = int}`.
+    pub fn ty_to_prql(ty: &pr::Ty) -> String {
+        codegen::write_ty(ty)
+    }
+
     /// Create column-level lineage graph
     pub fn pl_to_lineage(
         pl: pr::ModuleDef,
