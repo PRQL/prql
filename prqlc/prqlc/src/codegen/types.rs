@@ -6,11 +6,11 @@ use crate::codegen::SeparatedExprs;
 use super::{WriteOpt, WriteSource};
 
 pub(crate) fn write_ty(ty: &pr::Ty) -> String {
-    ty.write(WriteOpt::new_width(u16::MAX)).unwrap()
+    ty.write(WriteOpt::new_width(usize::MAX)).unwrap()
 }
 
 pub(crate) fn write_ty_kind(ty: &pr::TyKind) -> String {
-    ty.write(WriteOpt::new_width(u16::MAX)).unwrap()
+    ty.write(WriteOpt::new_width(usize::MAX)).unwrap()
 }
 
 impl WriteSource for pr::Ty {
