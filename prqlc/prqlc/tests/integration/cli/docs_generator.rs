@@ -322,7 +322,8 @@ fn generate_markdown_docs_non_functions_anchors_and_types() {
 
     let input = r"
         let a = 5
-        let `my f` = func x -> x
+        let `my f?` = func x -> x
+        let g = -> <{a = int}> {a = 1}
         type t = {a = int}
         ";
 
@@ -333,16 +334,22 @@ fn generate_markdown_docs_non_functions_anchors_and_types() {
     # Documentation
 
     ## Functions
-    * [my f](#my-f)
+    * [my f?](#my-f)
+    * [g](#g)
 
     ## Types
     * `t` – `{a = int}`
 
-    ### my f
+    ### my f?
 
     #### Parameters
     * *x*
 
+
+    ### g
+
+    #### Returns
+    `{a = int}`
 
 
 
@@ -360,6 +367,7 @@ fn generate_html_docs_non_functions_and_types() {
     let input = r"
         let a = 5
         let f = x -> x
+        let g = -> <{a = int}> {a = 1}
         type t = {a = int, b = text}
         ";
 
@@ -387,6 +395,7 @@ fn generate_html_docs_non_functions_and_types() {
           <h2>Functions</h2>
     <ul>
       <li><a href="#fn-f">f</a></li>
+      <li><a href="#fn-g">g</a></li>
     </ul>
 
     <h2>Types</h2>
@@ -400,6 +409,13 @@ fn generate_html_docs_non_functions_and_types() {
       <ul>
         <li><var>x</var></li>
       </ul>
+    </div>
+    </section>
+    <section>
+      <h3 id="fn-g">g</h3>
+    <div class="ms-3">
+      <h4 class="h6">Returns</h4>
+      <p><code>{a = int}</code></p>
     </div>
     </section>
 

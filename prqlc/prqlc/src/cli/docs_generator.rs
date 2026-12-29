@@ -1,4 +1,4 @@
-use prqlc::pr::{Expr, ExprKind, Stmt, StmtKind, TyKind, VarDefKind};
+use prqlc::pr::{Expr, ExprKind, Stmt, StmtKind, VarDefKind};
 use prqlc::utils::escape_html;
 
 /// Whether a statement is a `let` function definition that gets its own
@@ -163,21 +163,10 @@ pub fn generate_html_docs(stmts: Vec<Stmt>) -> String {
 
                 if let Some(return_ty) = &func.return_ty {
                     docs.push_str("  <h4 class=\"h6\">Returns</h4>\n");
-                    match &return_ty.kind {
-                        TyKind::Ident(ident) => {
-                            docs.push_str(&format!(
-                                "  <p><code>{}</code></p>\n",
-                                escape_html(&ident.name)
-                            ));
-                        }
-                        TyKind::Primitive(primitive) => {
-                            docs.push_str(&format!(
-                                "  <p><code>{}</code></p>\n",
-                                escape_html(&primitive.to_string())
-                            ));
-                        }
-                        _ => docs.push_str("  <p class=\"text-danger\">Not implemented</p>\n"),
-                    }
+                    docs.push_str(&format!(
+                        "  <p><code>{}</code></p>\n",
+                        escape_html(&prqlc::internal::ty_to_prql(return_ty))
+                    ));
                 }
             }
         }
@@ -290,15 +279,7 @@ Generated with [prqlc](https://prql-lang.org/) {}.
 
                 if let Some(return_ty) = &func.return_ty {
                     docs.push_str("#### Returns\n");
-                    match &return_ty.kind {
-                        TyKind::Ident(ident) => {
-                            docs.push_str(&format!("`{}`\n", ident.name));
-                        }
-                        TyKind::Primitive(primitive) => {
-                            docs.push_str(&format!("`{primitive}`\n"));
-                        }
-                        _ => docs.push_str("Not implemented\n"),
-                    }
+                    docs.push_str(&format!("`{}`\n", prqlc::internal::ty_to_prql(return_ty)));
                 }
                 docs.push('\n');
             }
