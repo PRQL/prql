@@ -325,6 +325,7 @@ fn generate_markdown_docs_non_functions_anchors_and_types() {
         let `my f?` = func x -> x
         let g = -> <{a = int}> {a = 1}
         type t = {a = int}
+        type u = {`my col` = int}
         ";
 
     assert_cmd_snapshot!(prqlc_command().args(["experimental", "doc"]).pass_stdin(input), @"
@@ -339,6 +340,7 @@ fn generate_markdown_docs_non_functions_anchors_and_types() {
 
     ## Types
     * `t` – `{a = int}`
+    * `u` – ``{`my col` = int}``
 
     ### my f?
 

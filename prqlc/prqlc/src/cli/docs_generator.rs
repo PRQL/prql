@@ -32,6 +32,20 @@ fn markdown_anchor(heading: &str) -> String {
         .collect()
 }
 
+/// Wrap text in a Markdown inline-code span. The delimiter is one backtick
+/// longer than the longest backtick run in the text, so quoted identifiers
+/// such as `` {`my col` = int} `` don't close the span early.
+fn markdown_code(text: &str) -> String {
+    let longest_run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest_run + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
 /// Generate HTML documentation.
 pub fn generate_html_docs(stmts: Vec<Stmt>) -> String {
     let html = format!(
@@ -222,9 +236,9 @@ Generated with [prqlc](https://prql-lang.org/) {}.
         {
             let type_def = stmt.kind.as_type_def().unwrap();
             docs.push_str(&format!(
-                "* `{}` – `{}`\n",
+                "* `{}` – {}\n",
                 type_def.name,
-                prqlc::internal::ty_to_prql(&type_def.value)
+                markdown_code(&prqlc::internal::ty_to_prql(&type_def.value))
             ));
         }
         docs.push('\n');
@@ -279,7 +293,10 @@ Generated with [prqlc](https://prql-lang.org/) {}.
 
                 if let Some(return_ty) = &func.return_ty {
                     docs.push_str("#### Returns\n");
-                    docs.push_str(&format!("`{}`\n", prqlc::internal::ty_to_prql(return_ty)));
+                    docs.push_str(&format!(
+                        "{}\n",
+                        markdown_code(&prqlc::internal::ty_to_prql(return_ty))
+                    ));
                 }
                 docs.push('\n');
             }
@@ -287,4 +304,18 @@ Generated with [prqlc](https://prql-lang.org/) {}.
     }
 
     markdown.replacen("{{ content }}", &docs, 1)
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    use super::markdown_code;
+
+    #[test]
+    fn markdown_code_fences_around_backticks() {
+        assert_snapshot!(markdown_code("{a = int}"), @"`{a = int}`");
+        assert_snapshot!(markdown_code("{`my col` = int}"), @"``{`my col` = int}``");
+        assert_snapshot!(markdown_code("`my t`"), @"`` `my t` ``");
+    }
 }
