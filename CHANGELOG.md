@@ -36,6 +36,8 @@
 
 **Fixes**:
 
+- The `prqlc compile --debug-log` HTML page no longer drops a named argument
+  called `ty`. (@prql-bot, #6782)
 - A parse error at the end of input, such as an unclosed `{`, is labelled where
   the input ends rather than over the whole source. (@prql-bot, #6770)
 - A `select` listing same-named columns of two inputs, such as
