@@ -407,11 +407,11 @@ impl Command {
                 }
             }
             Command::Lex { format, .. } => {
-                let s = sources.sources.values().exactly_one().or_else(|_| {
+                let (path, s) = sources.sources.iter().exactly_one().or_else(|_| {
                     // TODO: allow multiple sources
                     bail!("Currently `lex` only works with a single source, but found multiple sources")
                 })?;
-                let tokens = prql_to_tokens(s)?;
+                let tokens = lex_single_source(path, s)?;
                 match format {
                     Format::Json => serde_json::to_string_pretty(&tokens)?.into_bytes(),
                     Format::Yaml => serde_yaml::to_string(&tokens)?.into_bytes(),
@@ -476,11 +476,11 @@ impl Command {
                 }
             }
             Command::Experimental(ExperimentalCommand::Highlight(_)) => {
-                let s = sources.sources.values().exactly_one().or_else(|_| {
+                let (path, s) = sources.sources.iter().exactly_one().or_else(|_| {
                     // TODO: allow multiple sources
                     bail!("Currently `highlight` only works with a single source, but found multiple sources")
                 })?;
-                let tokens = prql_to_tokens(s)?;
+                let tokens = lex_single_source(path, s)?;
 
                 maybe_strip_colors(&highlight::highlight(&tokens)).into_bytes()
             }
@@ -604,6 +604,15 @@ pub fn write_log(path: &std::path::Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Lex a single source, labelling any error with the source's own path rather
+/// than the empty one [prql_to_tokens] composes against.
+fn lex_single_source(path: &std::path::Path, source: &str) -> Result<prqlc::lr::Tokens> {
+    prql_to_tokens(source).map_err(|e| {
+        e.composed(&SourceTree::single(path.to_path_buf(), source.to_string()))
+            .into()
+    })
 }
 
 fn drop_module_def(stmts: &mut Vec<pr::Stmt>, name: &str) {

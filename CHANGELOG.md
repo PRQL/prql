@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- `prqlc lex` and `prqlc experimental highlight` show a lex error with its
+  source location, as `prqlc compile` does, rather than a bare message.
+  (@prql-bot, #6781)
 - `prqlc experimental doc` lists only `let`s bound to a function under
   Functions, links Markdown index entries to their headings' anchors (`#my-f`
   for `` `my f` ``), and writes types as PRQL, such as `{a = int}`, rather than

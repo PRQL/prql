@@ -358,12 +358,20 @@ pub struct ReadmeDoctests;
 
 /// Lex PRQL source into Lexer Representation.
 pub fn prql_to_tokens(prql: &str) -> Result<lr::Tokens, ErrorMessages> {
-    prqlc_parser::lexer::lex_source(prql).map_err(|e| {
-        e.into_iter()
-            .map(|e| e.into())
-            .collect::<Vec<ErrorMessage>>()
-            .into()
-    })
+    // `SourceTree::from` registers its single source under id 1; lex with the
+    // same id so the errors compose against it and carry a location.
+    let source_tree = SourceTree::from(prql);
+    let (tokens, errors) = prqlc_parser::lexer::lex_source_recovery(prql, 1);
+    match tokens {
+        Some(tokens) if errors.is_empty() => Ok(lr::Tokens(tokens)),
+        _ => Err(ErrorMessages::from(
+            errors
+                .into_iter()
+                .map(|e| e.into())
+                .collect::<Vec<ErrorMessage>>(),
+        )
+        .composed(&source_tree)),
+    }
 }
 
 /// Parse PRQL into a PL AST
@@ -574,6 +582,25 @@ mod tests {
         assert!(!a.starts_with(&d));
         assert!(!a.starts_with(&e));
         assert!(!a.starts_with(&f));
+    }
+
+    #[test]
+    fn test_prql_to_tokens_error_location() {
+        let errors = super::prql_to_tokens(r#"from x | "abc"#).unwrap_err();
+        assert_debug_snapshot!(errors.inner[0].location, @"
+        Some(
+            SourceLocation {
+                start: (
+                    0,
+                    9,
+                ),
+                end: (
+                    0,
+                    10,
+                ),
+            },
+        )
+        ");
     }
 
     #[test]
