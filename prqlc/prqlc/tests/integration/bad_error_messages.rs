@@ -230,3 +230,39 @@ fn interpolation_span_after_escapes_or_triple_quotes() {
     ───╯
     "#);
 }
+
+#[test]
+fn test_aliased_tuple_to_noresolve_param() {
+    // `as` and `date.diff` take their tuple argument unresolved, so its aliased
+    // fields have no id to bring into scope; this used to panic.
+    // The error is better than the panic, but doesn't say what's wrong.
+    assert_snapshot!(compile(r###"
+    from t
+    derive {x = (a | as {b = int})}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:25 ]
+       │
+     3 │     derive {x = (a | as {b = int})}
+       │                         ────┬────
+       │                             ╰────── table instance cannot be referenced directly
+       │
+       │ Help: column name might be missing?
+    ───╯
+    ");
+
+    assert_snapshot!(compile(r###"
+    from t
+    derive {x = (date.diff {d = 1} a b)}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:28 ]
+       │
+     3 │     derive {x = (date.diff {d = 1} a b)}
+       │                            ───┬───
+       │                               ╰───── table instance cannot be referenced directly
+       │
+       │ Help: column name might be missing?
+    ───╯
+    ");
+}

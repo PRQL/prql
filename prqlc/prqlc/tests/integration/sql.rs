@@ -7222,6 +7222,49 @@ fn test_table_declarations() {
 }
 
 #[test]
+fn test_table_declarations_with_relation_literal() {
+    // A `module default_db` block replaces the built-in one, which used to
+    // drop the template a relation literal's table was copied from, so
+    // declaring a table literal next to it panicked.
+    assert_snapshot!(compile(
+        r###"
+    module default_db {
+      let t <[{ a = int }]>
+    }
+
+    from t | append [{a = 1}]
+        "###,
+    )
+    .unwrap(), @"
+    SELECT
+      a
+    FROM
+      t
+    UNION ALL
+    SELECT
+      1 AS a
+    ");
+
+    assert_snapshot!(compile(
+        r###"
+    module default_db {}
+
+    from s"SELECT 1"
+        "###,
+    )
+    .unwrap(), @"
+    WITH
+    table_0 AS (
+      SELECT
+        1)
+    SELECT
+      *
+    FROM
+      table_0
+    ");
+}
+
+#[test]
 fn test_module_resolves_bare_name_from_ancestor() {
     // https://github.com/PRQL/prql/issues/5975
     // Bare references inside a nested module should resolve against ancestor

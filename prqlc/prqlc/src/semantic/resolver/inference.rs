@@ -1,10 +1,10 @@
 use itertools::Itertools;
 
 use super::Resolver;
-use crate::ir::decl::{Decl, TableDecl, TableExpr};
+use crate::ir::decl::{Decl, DeclKind, TableDecl, TableExpr};
 use crate::ir::pl::{Lineage, LineageColumn, LineageInput};
 use crate::pr::{Ident, Ty, TyTupleField};
-use crate::semantic::{NS_DEFAULT_DB, NS_INFER};
+use crate::semantic::NS_DEFAULT_DB;
 use crate::Result;
 
 impl Resolver<'_> {
@@ -137,19 +137,17 @@ impl Resolver<'_> {
         let default_db = self.root_mod.module.get_mut(&default_db_ident).unwrap();
         let default_db = default_db.kind.as_module_mut().unwrap();
 
-        let infer_default = default_db.get(&Ident::from_name(NS_INFER)).unwrap().clone();
-        let mut infer_default = *infer_default.kind.into_infer().unwrap();
-
-        let table_decl = infer_default.as_table_decl_mut().unwrap();
-        table_decl.expr = TableExpr::None;
-
-        if let Some(columns) = columns {
-            table_decl.ty = Some(Ty::relation(columns));
-        }
+        // Built here rather than copied from `default_db._infer`, which a
+        // user-written `module default_db { ... }` replaces.
+        let columns = columns.unwrap_or_else(|| vec![TyTupleField::Wildcard(None)]);
+        let table_decl = DeclKind::TableDecl(TableDecl {
+            ty: Some(Ty::relation(columns)),
+            expr: TableExpr::None,
+        });
 
         default_db
             .names
-            .insert(global_name.clone(), Decl::from(infer_default));
+            .insert(global_name.clone(), Decl::from(table_decl));
 
         // produce a frame of that table
         let input_name = name_hint.unwrap_or_else(|| global_name.clone());
