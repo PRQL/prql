@@ -5,15 +5,23 @@ use crate::error::{Error, WithErrorInfo};
 use crate::parser::pr::*;
 use crate::span::Span;
 
-/// Parses interpolated strings
-pub(crate) fn parse(string: String, span_base: Span) -> Result<Vec<InterpolateItem>, Vec<Error>> {
-    let res = interpolated_parser().parse(string.as_str());
+/// Parses interpolated strings. `shifts` are those of `TokenKind::Interpolation`.
+pub(crate) fn parse(
+    string: &str,
+    span_base: Span,
+    shifts: &[(usize, usize)],
+) -> Result<Vec<InterpolateItem>, Vec<Error>> {
+    let res = interpolated_parser().parse(string);
 
     let (output, errors) = res.into_output_errors();
 
     // chumsky's spans over `&str` are byte offsets, but `span_base` and the
-    // rest of the compiler count chars.
-    let to_char = |byte_idx: usize| string[..byte_idx].chars().count();
+    // rest of the compiler count chars of the source.
+    let to_char = |byte_idx: usize| {
+        let index = string[..byte_idx].chars().count();
+        let shifts = shifts.iter().take_while(|(at, _)| *at <= index);
+        index + shifts.map(|(_, extra)| extra).sum::<usize>()
+    };
 
     if !errors.is_empty() {
         return Err(errors
@@ -173,7 +181,7 @@ fn parse_interpolate() {
     let span_base = Span::new(0, 0..0);
 
     assert_debug_snapshot!(
-        parse("concat({a})".to_string(), span_base).unwrap(),
+        parse("concat({a})", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -201,7 +209,7 @@ fn parse_interpolate() {
     "#);
 
     assert_debug_snapshot!(
-        parse("print('{{hello}}')".to_string(), span_base).unwrap(),
+        parse("print('{{hello}}')", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -211,7 +219,7 @@ fn parse_interpolate() {
     "#);
 
     assert_debug_snapshot!(
-        parse("concat('{{', a, '}}')".to_string(), span_base).unwrap(),
+        parse("concat('{{', a, '}}')", span_base, &[]).unwrap(),
     @r#"
     [
         String(
@@ -221,7 +229,7 @@ fn parse_interpolate() {
     "#);
 
     assert_debug_snapshot!(
-        parse("concat('{{', {a}, '}}')".to_string(), span_base).unwrap(),
+        parse("concat('{{', {a}, '}}')", span_base, &[]).unwrap(),
     @r#"
     [
         String(

@@ -33,7 +33,11 @@ pub enum TokenKind {
         bind_left: bool,
         bind_right: bool,
     },
-    Interpolation(char, String),
+    /// An s-string or f-string: its prefix, its content with escapes decoded, and
+    /// how to map that content back to the source, for error labels: `(index, extra)`
+    /// says that the source has `extra` more chars before the content's `index`.
+    /// Both are boxed to keep tokens small.
+    Interpolation(char, Box<str>, #[serde(skip)] Box<[(usize, usize)]>),
 
     /// single-char control tokens
     Control(char),
@@ -267,7 +271,7 @@ impl std::fmt::Display for TokenKind {
                 if *bind_left { "" } else { " " },
                 if *bind_right { "" } else { " " }
             ),
-            TokenKind::Interpolation(c, s) => {
+            TokenKind::Interpolation(c, s, _) => {
                 write!(f, "{c}\"{s}\"")
             }
             TokenKind::Comment(s) => {
