@@ -36,6 +36,10 @@
 
 **Fixes**:
 
+- The compiler no longer panics on a relation literal, s-string or `read_csv` in
+  a query with a `module default_db { ... }` block, or on an aliased tuple
+  passed to `as` or `date.diff`, such as `as {b = int}`, or on an empty pipeline
+  in PL JSON. (@prql-bot, #6783)
 - `prqlc lex` and `prqlc experimental highlight` show a lex error with its
   source location, as `prqlc compile` does, rather than a bare message.
   (@prql-bot, #6781)

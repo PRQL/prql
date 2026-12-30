@@ -84,18 +84,6 @@ pub fn load_std_lib(module_tree: &mut pr::ModuleDef) {
     }
 }
 
-pub fn is_ident_or_func_call(expr: &pl::Expr, name: &pr::Ident) -> bool {
-    match &expr.kind {
-        pl::ExprKind::Ident(i) if i == name => true,
-        pl::ExprKind::FuncCall(pl::FuncCall { name: n_expr, .. })
-            if n_expr.kind.as_ident() == Some(name) =>
-        {
-            true
-        }
-        _ => false,
-    }
-}
-
 pub const NS_STD: &str = "std";
 pub const NS_THIS: &str = "this";
 pub const NS_THAT: &str = "that";

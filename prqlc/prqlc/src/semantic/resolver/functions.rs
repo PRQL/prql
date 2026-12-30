@@ -323,9 +323,9 @@ impl Resolver<'_> {
                     for field in fields {
                         let field = self.fold_within_namespace(field, param)?;
 
-                        // add aliased columns into scope
-                        if let Some(alias) = field.alias.clone() {
-                            let id = field.id.unwrap();
+                        // add aliased columns into scope; a field of a
+                        // `noresolve.` param stays unresolved, so has no id
+                        if let (Some(alias), Some(id)) = (field.alias.clone(), field.id) {
                             self.root_mod
                                 .module
                                 .insert_frame_col(NS_THIS, alias.clone(), id);
