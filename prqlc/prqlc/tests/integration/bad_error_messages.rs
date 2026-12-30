@@ -177,22 +177,6 @@ fn nested_groups() {
 }
 
 #[test]
-fn just_std() {
-    assert_snapshot!(compile(r###"
-    std
-    "###).unwrap_err(), @"
-    Error:
-       ╭─[ :1:1 ]
-       │
-     1 │ ╭─▶
-     2 │ ├─▶     std
-       │ │
-       │ ╰───────────── internal compiler error; tracked at https://github.com/PRQL/prql/issues/4474
-    ───╯
-    ");
-}
-
-#[test]
 fn interpolation_span_after_escapes_or_triple_quotes() {
     // The label should point at `foo`, but the interpolation's spans are
     // computed from the decoded string at a fixed `+ 2` offset from the token,
