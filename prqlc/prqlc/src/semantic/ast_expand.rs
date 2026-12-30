@@ -111,11 +111,18 @@ fn expand_expr_box(expr: Box<pr::Expr>) -> Result<Box<pl::Expr>> {
     Ok(Box::new(expand_expr(*expr)?))
 }
 
-fn desugar_pipeline(mut pipeline: pr::Pipeline) -> Result<pl::Expr> {
-    let value = pipeline.exprs.remove(0);
+fn desugar_pipeline(pipeline: pr::Pipeline) -> Result<pl::Expr> {
+    // The parser never produces an empty pipeline, but PL passed in as JSON
+    // (`prqlc::json::to_pl`, as the bindings do) can contain one.
+    let mut exprs = pipeline.exprs.into_iter();
+    let Some(value) = exprs.next() else {
+        return Err(Error::new_simple(
+            "a pipeline requires at least one expression",
+        ));
+    };
     let mut value = expand_expr(value)?;
 
-    for expr in pipeline.exprs {
+    for expr in exprs {
         let expr = expand_expr(expr)?;
         let span = expr.span;
 
@@ -532,6 +539,15 @@ mod test {
     use insta::assert_snapshot;
 
     use crate::tests::compile;
+
+    #[test]
+    fn empty_pipeline_from_json_is_an_error() {
+        let pl = crate::json::to_pl(
+            r#"{"name":"Project","stmts":[{"VarDef":{"kind":"Main","name":"main","value":{"Pipeline":{"exprs":[]}}}}]}"#,
+        )
+        .unwrap();
+        assert_snapshot!(crate::pl_to_rq(pl).unwrap_err(), @"Error: a pipeline requires at least one expression");
+    }
 
     #[test]
     fn eq_self_on_a_non_ident_reports_a_span() {
