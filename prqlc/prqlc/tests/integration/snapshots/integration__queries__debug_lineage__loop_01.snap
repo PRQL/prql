@@ -1,10 +1,10 @@
 ---
 source: prqlc/prqlc/tests/integration/queries.rs
-expression: "# clickhouse:skip (DB::Exception: Syntax error)\nfrom [{n = 1}]\nselect n = n - 2\nloop (filter n < 4 | select n = n + 1)\nselect n = n * 2\nsort n\n"
+expression: "# mssql:test\n# clickhouse:skip (DB::Exception: Syntax error)\nfrom [{n = 1}]\nselect n = n - 2\nloop (filter n < 4 | select n = n + 1)\nselect n = n * 2\nsort n\n"
 input_file: prqlc/prqlc/tests/integration/queries/loop_01.prql
 ---
 frames:
-- - 1:63-79
+- - 1:76-92
   - columns:
     - !Single
       name:
@@ -17,7 +17,7 @@ frames:
       table:
       - default_db
       - _literal_16
-- - 1:86-98
+- - 1:99-111
   - columns:
     - !Single
       name:
@@ -30,7 +30,7 @@ frames:
       table:
       - default_db
       - _literal_16
-- - 1:101-117
+- - 1:114-130
   - columns:
     - !Single
       name:
@@ -43,7 +43,7 @@ frames:
       table:
       - default_db
       - _literal_16
-- - 1:80-118
+- - 1:93-131
   - columns:
     - !Single
       name:
@@ -56,7 +56,7 @@ frames:
       table:
       - default_db
       - _literal_16
-- - 1:119-135
+- - 1:132-148
   - columns:
     - !Single
       name:
@@ -69,7 +69,7 @@ frames:
       table:
       - default_db
       - _literal_16
-- - 1:136-142
+- - 1:149-155
   - columns:
     - !Single
       name:
@@ -85,24 +85,24 @@ frames:
 nodes:
 - id: 16
   kind: Array
-  span: 1:48-62
+  span: 1:61-75
   children:
   - 17
   parent: 24
 - id: 17
   kind: Tuple
-  span: 1:54-61
+  span: 1:67-74
   children:
   - 18
   parent: 16
 - id: 18
   kind: Literal
-  span: 1:59-60
+  span: 1:72-73
   alias: n
   parent: 17
 - id: 19
   kind: RqOperator
-  span: 1:74-79
+  span: 1:87-92
   alias: n
   targets:
   - 21
@@ -110,7 +110,7 @@ nodes:
   parent: 23
 - id: 21
   kind: Ident
-  span: 1:74-75
+  span: 1:87-88
   ident: !Ident
   - this
   - _literal_16
@@ -119,16 +119,16 @@ nodes:
   - 16
 - id: 22
   kind: Literal
-  span: 1:78-79
+  span: 1:91-92
 - id: 23
   kind: Tuple
-  span: 1:74-79
+  span: 1:87-92
   children:
   - 19
   parent: 24
 - id: 24
   kind: 'TransformCall: Select'
-  span: 1:63-79
+  span: 1:76-92
   children:
   - 16
   - 23
@@ -143,14 +143,14 @@ nodes:
   parent: 41
 - id: 37
   kind: RqOperator
-  span: 1:93-98
+  span: 1:106-111
   targets:
   - 39
   - 40
   parent: 41
 - id: 39
   kind: Ident
-  span: 1:93-94
+  span: 1:106-107
   ident: !Ident
   - this
   - n
@@ -158,17 +158,17 @@ nodes:
   - 19
 - id: 40
   kind: Literal
-  span: 1:97-98
+  span: 1:110-111
 - id: 41
   kind: 'TransformCall: Filter'
-  span: 1:86-98
+  span: 1:99-111
   children:
   - 33
   - 37
   parent: 47
 - id: 42
   kind: RqOperator
-  span: 1:112-117
+  span: 1:125-130
   alias: n
   targets:
   - 44
@@ -176,7 +176,7 @@ nodes:
   parent: 46
 - id: 44
   kind: Ident
-  span: 1:112-113
+  span: 1:125-126
   ident: !Ident
   - this
   - n
@@ -184,33 +184,33 @@ nodes:
   - 19
 - id: 45
   kind: Literal
-  span: 1:116-117
+  span: 1:129-130
 - id: 46
   kind: Tuple
-  span: 1:112-117
+  span: 1:125-130
   children:
   - 42
   parent: 47
 - id: 47
   kind: 'TransformCall: Select'
-  span: 1:101-117
+  span: 1:114-130
   children:
   - 41
   - 46
 - id: 48
   kind: 'TransformCall: Loop'
-  span: 1:80-118
+  span: 1:93-131
   children:
   - 24
   - 49
   parent: 55
 - id: 49
   kind: Func
-  span: 1:101-117
+  span: 1:114-130
   parent: 48
 - id: 50
   kind: RqOperator
-  span: 1:130-135
+  span: 1:143-148
   alias: n
   targets:
   - 52
@@ -218,7 +218,7 @@ nodes:
   parent: 54
 - id: 52
   kind: Ident
-  span: 1:130-131
+  span: 1:143-144
   ident: !Ident
   - this
   - n
@@ -226,23 +226,23 @@ nodes:
   - 19
 - id: 53
   kind: Literal
-  span: 1:134-135
+  span: 1:147-148
 - id: 54
   kind: Tuple
-  span: 1:130-135
+  span: 1:143-148
   children:
   - 50
   parent: 55
 - id: 55
   kind: 'TransformCall: Select'
-  span: 1:119-135
+  span: 1:132-148
   children:
   - 48
   - 54
   parent: 58
 - id: 56
   kind: Ident
-  span: 1:141-142
+  span: 1:154-155
   ident: !Ident
   - this
   - n
@@ -251,7 +251,7 @@ nodes:
   parent: 58
 - id: 58
   kind: 'TransformCall: Sort'
-  span: 1:136-142
+  span: 1:149-155
   children:
   - 55
   - 56
@@ -268,41 +268,41 @@ ast:
               name:
                 Ident:
                 - from
-                span: 1:48-52
+                span: 1:61-65
               args:
               - Array:
                 - Tuple:
                   - Literal:
                       Integer: 1
-                    span: 1:59-60
+                    span: 1:72-73
                     alias: n
-                  span: 1:54-61
-                span: 1:53-62
-            span: 1:48-62
+                  span: 1:67-74
+                span: 1:66-75
+            span: 1:61-75
           - FuncCall:
               name:
                 Ident:
                 - select
-                span: 1:63-69
+                span: 1:76-82
               args:
               - Binary:
                   left:
                     Ident:
                     - n
-                    span: 1:74-75
+                    span: 1:87-88
                   op: Sub
                   right:
                     Literal:
                       Integer: 2
-                    span: 1:78-79
-                span: 1:74-79
+                    span: 1:91-92
+                span: 1:87-92
                 alias: n
-            span: 1:63-79
+            span: 1:76-92
           - FuncCall:
               name:
                 Ident:
                 - loop
-                span: 1:80-84
+                span: 1:93-97
               args:
               - Pipeline:
                   exprs:
@@ -310,69 +310,69 @@ ast:
                       name:
                         Ident:
                         - filter
-                        span: 1:86-92
+                        span: 1:99-105
                       args:
                       - Binary:
                           left:
                             Ident:
                             - n
-                            span: 1:93-94
+                            span: 1:106-107
                           op: Lt
                           right:
                             Literal:
                               Integer: 4
-                            span: 1:97-98
-                        span: 1:93-98
-                    span: 1:86-98
+                            span: 1:110-111
+                        span: 1:106-111
+                    span: 1:99-111
                   - FuncCall:
                       name:
                         Ident:
                         - select
-                        span: 1:101-107
+                        span: 1:114-120
                       args:
                       - Binary:
                           left:
                             Ident:
                             - n
-                            span: 1:112-113
+                            span: 1:125-126
                           op: Add
                           right:
                             Literal:
                               Integer: 1
-                            span: 1:116-117
-                        span: 1:112-117
+                            span: 1:129-130
+                        span: 1:125-130
                         alias: n
-                    span: 1:101-117
-                span: 1:86-117
-            span: 1:80-118
+                    span: 1:114-130
+                span: 1:99-130
+            span: 1:93-131
           - FuncCall:
               name:
                 Ident:
                 - select
-                span: 1:119-125
+                span: 1:132-138
               args:
               - Binary:
                   left:
                     Ident:
                     - n
-                    span: 1:130-131
+                    span: 1:143-144
                   op: Mul
                   right:
                     Literal:
                       Integer: 2
-                    span: 1:134-135
-                span: 1:130-135
+                    span: 1:147-148
+                span: 1:143-148
                 alias: n
-            span: 1:119-135
+            span: 1:132-148
           - FuncCall:
               name:
                 Ident:
                 - sort
-                span: 1:136-140
+                span: 1:149-153
               args:
               - Ident:
                 - n
-                span: 1:141-142
-            span: 1:136-142
-        span: 1:48-142
-    span: 1:0-142
+                span: 1:154-155
+            span: 1:149-155
+        span: 1:61-155
+    span: 1:0-155

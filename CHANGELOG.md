@@ -39,6 +39,8 @@
 - `from_text format:json` reports an error for an integer above `i64::MAX`, an
   array or an object in a cell, rather than silently compiling it to `NULL`.
   (@prql-bot, #6793)
+- On `sql.mssql`, `loop` compiles to a plain `WITH` rather than
+  `WITH RECURSIVE`, which SQL Server rejects. (@prql-bot, #6789)
 - The compiler no longer panics on a relation literal, s-string or `read_csv` in
   a query with a `module default_db { ... }` block, or on an aliased tuple
   passed to `as` or `date.diff`, such as `as {b = int}`, or on an empty pipeline
