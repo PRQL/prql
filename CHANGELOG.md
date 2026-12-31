@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- On `sql.sqlite`, a time plus or minus an interval, such as `@10:00 + 1hours`,
+  compiles to `TIME(...)` rather than `DATETIME(...)`, so it stays a time.
+  (@prql-bot, #6788)
 - The compiler no longer panics on a relation literal, s-string or `read_csv` in
   a query with a `module default_db { ... }` block, or on an aliased tuple
   passed to `as` or `date.diff`, such as `as {b = int}`, or on an empty pipeline
