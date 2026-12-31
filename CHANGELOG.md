@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- A user function declared `internal` with a different number of parameters than
+  the std declaration it names now reports an error instead of crashing the
+  compiler. (@prql-bot, #6794)
 - The compiler no longer panics on a relation literal, s-string or `read_csv` in
   a query with a `module default_db { ... }` block, or on an aliased tuple
   passed to `as` or `date.diff`, such as `as {b = int}`, or on an empty pipeline
