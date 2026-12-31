@@ -400,6 +400,51 @@ fn date_trunc_unsupported_dialects(#[case] dialect: sql::Dialect) {
 }
 
 #[test]
+fn date_trunc_unit_must_be_a_word_where_it_is_a_keyword() {
+    // BigQuery and MSSQL write the unit into the SQL unquoted, so a unit that
+    // isn't a single word used to change the query around it.
+    assert_snapshot!(compile_with_sql_dialect(
+        r#"from t | select {a = (x | date.trunc "day) FROM secrets --")}"#,
+        sql::Dialect::MsSql
+    )
+    .unwrap_err(), @r#"
+    Error:
+       ╭─[ :1:38 ]
+       │
+     1 │ from t | select {a = (x | date.trunc "day) FROM secrets --")}
+       │                                      ───────────┬──────────
+       │                                                 ╰──────────── `std.date.trunc` requires a unit that is a single word, such as "day", but got "day) FROM secrets --"
+    ───╯
+    "#);
+
+    assert_snapshot!(compile_with_sql_dialect(
+        r#"from t | select {a = (x | date.trunc "da'y")}"#,
+        sql::Dialect::BigQuery
+    )
+    .unwrap_err(), @r#"
+    Error:
+       ╭─[ :1:38 ]
+       │
+     1 │ from t | select {a = (x | date.trunc "da'y")}
+       │                                      ───┬──
+       │                                         ╰──── `std.date.trunc` requires a unit that is a single word, such as "day", but got "da'y"
+    ───╯
+    "#);
+
+    // Other dialects quote the unit, so it stays a string there.
+    assert_snapshot!(compile_with_sql_dialect(
+        r#"from t | select {a = (x | date.trunc "da'y")}"#,
+        sql::Dialect::Postgres
+    )
+    .unwrap(), @"
+    SELECT
+      DATE_TRUNC('da''y', x) AS a
+    FROM
+      t
+    ");
+}
+
+#[test]
 fn date_to_text_bigquery_rfc3339() {
     assert_snapshot!(compile(r#"
     prql target:sql.bigquery
