@@ -524,20 +524,22 @@ fn translate_interval_arithmetic(
             }
         };
         let date = translate_expr(date.clone(), ctx)?.into_ast();
-        // SQLite compares dates as text, so `DATETIME`'s `2020-01-02 00:00:00`
-        // doesn't equal a date column's `2020-01-02`. When the operand is
-        // known to be a date (a date literal, or a nested `DATE(…)` from
-        // here) and the unit keeps it one, stay with `DATE`.
-        let is_date = matches!(
-            &date,
-            sql_ast::Expr::Function(Function { name, .. }) if name.to_string() == "DATE"
-        );
+        // SQLite compares dates and times as text, so `DATETIME`'s
+        // `2020-01-02 00:00:00` doesn't equal a date column's `2020-01-02`.
+        // When the operand is known to be a date (a date literal, or a nested
+        // `DATE(…)` from here) and the unit keeps it one, stay with `DATE`.
+        // A time (a time literal, or a nested `TIME(…)`) stays a `TIME`
+        // whatever the unit, wrapping past midnight as an SQL `TIME` does.
+        let function_name = match &date {
+            sql_ast::Expr::Function(Function { name, .. }) => Some(name.to_string()),
+            _ => None,
+        };
         let keeps_date = matches!(unit, "years" | "months" | "days");
         (
-            if is_date && keeps_date {
-                "DATE"
-            } else {
-                "DATETIME"
+            match function_name.as_deref() {
+                Some("DATE") if keeps_date => "DATE",
+                Some("TIME") => "TIME",
+                _ => "DATETIME",
             },
             vec![
                 date,
@@ -1990,6 +1992,9 @@ mod test {
             g = @2020-01-01 + 1days + 1months,
             h = @2020-01-01 + 2hours,
             i = @2020-01-01T10:00:00 + 1days,
+            j = @10:00 + 1hours,
+            k = @10:00 + 1hours + 30minutes,
+            l = @10:00 - 1days,
         }
         "#;
         assert_snapshot!(crate::tests::compile(query).unwrap(), @"
@@ -2002,7 +2007,10 @@ mod test {
           DATE(DATE('2020-01-01'), '+3 months') AS f,
           DATE(DATE(DATE('2020-01-01'), '+1 days'), '+1 months') AS g,
           DATETIME(DATE('2020-01-01'), '+2 hours') AS h,
-          DATETIME(DATETIME('2020-01-01T10:00:00'), '+1 days') AS i
+          DATETIME(DATETIME('2020-01-01T10:00:00'), '+1 days') AS i,
+          TIME(TIME('10:00'), '+1 hours') AS j,
+          TIME(TIME(TIME('10:00'), '+1 hours'), '+30 minutes') AS k,
+          TIME(TIME('10:00'), '-1 days') AS l
         FROM
           t
         ");
