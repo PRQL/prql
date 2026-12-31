@@ -1,3 +1,4 @@
+# mssql:test
 # clickhouse:skip (DB::Exception: Syntax error)
 from [{n = 1}]
 select n = n - 2
