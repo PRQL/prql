@@ -263,7 +263,7 @@ pub(super) trait DialectHandler: Any + Debug {
     }
 
     /// Whether a recursive CTE is introduced by `WITH RECURSIVE`. Dialects
-    /// without the keyword (Oracle) instead require the recursive CTE to list
+    /// without the keyword (Oracle, MSSQL) instead require the recursive CTE to list
     /// its column names, `WITH t (a, b) AS (...)`.
     fn with_recursive_keyword(&self) -> bool {
         true
@@ -544,6 +544,12 @@ impl DialectHandler for SQLiteDialect {
 impl DialectHandler for MsSqlDialect {
     fn use_fetch(&self) -> bool {
         true
+    }
+
+    // T-SQL has no `RECURSIVE` keyword; a CTE that references itself is
+    // recursive. https://learn.microsoft.com/en-us/sql/t-sql/queries/with-common-table-expression-transact-sql
+    fn with_recursive_keyword(&self) -> bool {
+        false
     }
 
     // MSSQL's row-limiting clause is a suffix of `ORDER BY`, so a `FETCH`
