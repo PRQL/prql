@@ -1,6 +1,25 @@
 ---
 source: prqlc/prqlc/tests/integration/queries.rs
-expression: "# clickhouse:skip (DB::Exception: Syntax error)\nfrom [{n = 1}]\nselect n = n - 2\nloop (filter n < 4 | select n = n + 1)\nselect n = n * 2\nsort n\n"
+expression: "# mssql:test\n# clickhouse:skip (DB::Exception: Syntax error)\nfrom [{n = 1}]\nselect n = n - 2\nloop (filter n < 4 | select n = n + 1)\nselect n = n * 2\nsort n\n"
 input_file: prqlc/prqlc/tests/integration/queries/loop_01.prql
 ---
-
+--- generic
++++ mssql
+@@ -1,15 +1,15 @@
+ WITH
+-RECURSIVE table_0 AS (
++table_0 AS (
+   SELECT
+     1 AS n),
+-table_1 AS (
++table_1 (_expr_0) AS (
+   SELECT
+     n - 2 AS _expr_0
+   FROM
+     table_0
+   UNION ALL
+   SELECT
+     _expr_0 + 1
+   FROM
+     table_1
+   WHERE
