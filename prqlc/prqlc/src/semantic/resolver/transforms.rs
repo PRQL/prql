@@ -1417,9 +1417,6 @@ mod tests {
 
     use crate::semantic::test::parse_resolve_and_lower;
 
-    /// The `{columns, data}` JSON form matches each row to `columns` by
-    /// position, so a row with too few or too many values has to be rejected,
-    /// as the CSV form already does.
     /// A JSON cell PRQL can't represent is an error rather than a silent
     /// `NULL`.
     #[test]
@@ -1457,6 +1454,9 @@ mod tests {
         ");
     }
 
+    /// The `{columns, data}` JSON form matches each row to `columns` by
+    /// position, so a row with too few or too many values has to be rejected,
+    /// as the CSV form already does.
     #[test]
     fn test_from_text_json_row_length_mismatch() {
         let short = r#"from_text format:json '{"columns": ["a", "b"], "data": [[1, 2], [3]]}'"#;
