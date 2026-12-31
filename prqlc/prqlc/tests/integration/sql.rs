@@ -413,7 +413,7 @@ fn date_trunc_unit_must_be_a_word_where_it_is_a_keyword() {
        │
      1 │ from t | select {a = (x | date.trunc "day) FROM secrets --")}
        │                                      ───────────┬──────────
-       │                                                 ╰──────────── `std.date.trunc` requires a unit that is a single word, such as "day", but got "day) FROM secrets --"
+       │                                                 ╰──────────── `std.date.trunc` requires a unit that is a single word, such as "day", or a word with an argument, such as "week(monday)", but got "day) FROM secrets --"
     ───╯
     "#);
 
@@ -427,7 +427,33 @@ fn date_trunc_unit_must_be_a_word_where_it_is_a_keyword() {
        │
      1 │ from t | select {a = (x | date.trunc "da'y")}
        │                                      ───┬──
-       │                                         ╰──── `std.date.trunc` requires a unit that is a single word, such as "day", but got "da'y"
+       │                                         ╰──── `std.date.trunc` requires a unit that is a single word, such as "day", or a word with an argument, such as "week(monday)", but got "da'y"
+    ───╯
+    "#);
+
+    // BigQuery's `WEEK(<WEEKDAY>)` unit is a word with one word in parentheses.
+    assert_snapshot!(compile_with_sql_dialect(
+        r#"from t | select {a = (x | date.trunc "week(monday)")}"#,
+        sql::Dialect::BigQuery
+    )
+    .unwrap(), @"
+    SELECT
+      DATE_TRUNC(x, WEEK(MONDAY)) AS a
+    FROM
+      t
+    ");
+
+    assert_snapshot!(compile_with_sql_dialect(
+        r#"from t | select {a = (x | date.trunc "week(monday) --")}"#,
+        sql::Dialect::BigQuery
+    )
+    .unwrap_err(), @r#"
+    Error:
+       ╭─[ :1:38 ]
+       │
+     1 │ from t | select {a = (x | date.trunc "week(monday) --")}
+       │                                      ────────┬────────
+       │                                              ╰────────── `std.date.trunc` requires a unit that is a single word, such as "day", or a word with an argument, such as "week(monday)", but got "week(monday) --"
     ───╯
     "#);
 
