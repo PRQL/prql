@@ -230,6 +230,26 @@ fn process_date_trunc(
     {
         use crate::sql::dialect::{BigQueryDialect, MsSqlDialect};
 
+        // BigQuery and MSSQL take the unit as a bare keyword rather than a
+        // string, so it's written into the SQL as is. Anything but a word, or
+        // a word with one word in parentheses such as BigQuery's
+        // `WEEK(MONDAY)`, would change the query around it; which units are
+        // valid is left to the database, as on the other dialects.
+        let is_keyword_dialect =
+            ctx.dialect.is::<BigQueryDialect>() || ctx.dialect.is::<MsSqlDialect>();
+        let is_word =
+            |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let is_keyword_unit = match unit.split_once('(') {
+            None => is_word(unit),
+            Some((part, rest)) => is_word(part) && rest.strip_suffix(')').is_some_and(is_word),
+        };
+        if is_keyword_dialect && !is_keyword_unit {
+            return Err(Error::new_simple(format!(
+                "`std.date.trunc` requires a unit that is a single word, such as \"day\", or a word with an argument, such as \"week(monday)\", but got {unit:?}"
+            ))
+            .with_span(unit_expr.span));
+        }
+
         if ctx.dialect.is::<BigQueryDialect>() {
             // BigQuery: DATE_TRUNC(col, DAY) — unit is an unquoted uppercase keyword
             let col = translate_expr(col_expr.clone(), ctx)?.into_ast();

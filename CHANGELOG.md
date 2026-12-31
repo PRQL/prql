@@ -41,6 +41,9 @@
   (@prql-bot, #6788)
 - On `sql.mssql`, `loop` compiles to a plain `WITH` rather than
   `WITH RECURSIVE`, which SQL Server rejects. (@prql-bot, #6789)
+- On `sql.bigquery` and `sql.mssql`, `date.trunc` reports an error for a unit
+  that isn't a single word or a word with an argument, such as `week(monday)`,
+  rather than writing it into the SQL unquoted. (@prql-bot, #6790)
 - The compiler no longer panics on a relation literal, s-string or `read_csv` in
   a query with a `module default_db { ... }` block, or on an aliased tuple
   passed to `as` or `date.diff`, such as `as {b = int}`, or on an empty pipeline
