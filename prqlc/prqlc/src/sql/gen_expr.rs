@@ -645,7 +645,12 @@ fn collect_concat_args(expr: &rq::Expr) -> Vec<&rq::Expr> {
 fn try_into_between(expr: rq::Expr, ctx: &mut Context) -> Result<Option<sql_ast::Expr>> {
     match expr.kind {
         rq::ExprKind::Operator { name, args } if name == "std.and" => {
-            let [a, b]: [_; 2] = args.try_into().unwrap();
+            // A user function declared `internal std.and` (or `std.gte` /
+            // `std.lte`) can pass any number of args; only rewrite the
+            // two-arg shape and leave the rest to the generic path.
+            let Ok([a, b]) = <[_; 2]>::try_from(args) else {
+                return Ok(None);
+            };
 
             match (a.kind, b.kind) {
                 (
@@ -658,8 +663,11 @@ fn try_into_between(expr: rq::Expr, ctx: &mut Context) -> Result<Option<sql_ast:
                         args: b_args,
                     },
                 ) if a_name == "std.gte" && b_name == "std.lte" => {
-                    let [a_l, a_r]: [_; 2] = a_args.try_into().unwrap();
-                    let [b_l, b_r]: [_; 2] = b_args.try_into().unwrap();
+                    let (Ok([a_l, a_r]), Ok([b_l, b_r])) =
+                        (<[_; 2]>::try_from(a_args), <[_; 2]>::try_from(b_args))
+                    else {
+                        return Ok(None);
+                    };
 
                     // We need for the values on each arm to be the same; e.g. x
                     // > 3 and x < 5

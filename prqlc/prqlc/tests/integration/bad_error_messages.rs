@@ -266,3 +266,34 @@ fn test_aliased_tuple_to_noresolve_param() {
     ───╯
     ");
 }
+
+#[test]
+fn internal_binary_operator_with_wrong_param_count() {
+    // These previously panicked (#6791); the message should name the expected
+    // number of arguments rather than blame the dialect.
+    assert_snapshot!(compile(r###"
+    let f = a -> internal std.and
+    from t | derive {y = (f 1)}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:26 ]
+       │
+     3 │     from t | derive {y = (f 1)}
+       │                          ──┬──
+       │                            ╰──── operator std.and is not supported for dialect generic
+    ───╯
+    ");
+
+    assert_snapshot!(compile(r###"
+    let g = a -> internal std.gte
+    from t | filter (g x) && x <= 5
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:22 ]
+       │
+     3 │     from t | filter (g x) && x <= 5
+       │                      ─┬─
+       │                       ╰─── operator std.gte is not supported for dialect generic
+    ───╯
+    ");
+}

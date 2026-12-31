@@ -1183,3 +1183,47 @@ fn test_non_transform_applied_to_relation() {
     ───╯
     ");
 }
+
+#[test]
+fn internal_with_wrong_param_count() {
+    // A user function declared `internal` with a different parameter count
+    // than the std declaration previously panicked (#6791)
+    assert_snapshot!(compile(r###"
+    let f = x -> internal select
+    from t | derive {y = (f 1)}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :2:18 ]
+       │
+     2 │     let f = x -> internal select
+       │                  ───────┬───────
+       │                         ╰───────── `internal select` expected 2 parameters, but found 1
+    ───╯
+    ");
+
+    assert_snapshot!(compile(r###"
+    let f = -> internal std.not
+    from t | derive {y = f}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:26 ]
+       │
+     3 │     from t | derive {y = f}
+       │                          ┬
+       │                          ╰── operator std.not expects 1 arguments, found 0
+    ───╯
+    ");
+
+    assert_snapshot!(compile(r###"
+    let f = a -> internal std.coalesce
+    from t | derive {y = (f null)}
+    "###).unwrap_err(), @"
+    Error:
+       ╭─[ :3:26 ]
+       │
+     3 │     from t | derive {y = (f null)}
+       │                          ────┬───
+       │                              ╰───── operator std.coalesce expects 2 arguments, found 1
+    ───╯
+    ");
+}
