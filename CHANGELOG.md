@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- On `sql.sqlite`, a time plus or minus an interval, such as `@10:00 + 1hours`,
+  compiles to `TIME(...)` rather than `DATETIME(...)`, so it stays a time.
+  (@prql-bot, #6788)
 - On `sql.mssql`, `loop` compiles to a plain `WITH` rather than
   `WITH RECURSIVE`, which SQL Server rejects. (@prql-bot, #6789)
 - The compiler no longer panics on a relation literal, s-string or `read_csv` in
