@@ -13,41 +13,42 @@ use crate::pr::{Ty, TyKind, TyTupleField};
 use crate::semantic::ast_expand::{restrict_null_literal, try_restrict_range};
 use crate::semantic::resolver::functions::expr_of_func;
 use crate::semantic::{write_pl, NS_PARAM, NS_THIS};
-use crate::{compiler_version, Error, Reason, Result, WithErrorInfo};
+use crate::{compiler_version, Error, Reason, Result, Span, WithErrorInfo};
 
 impl Resolver<'_> {
     /// try to convert function call with enough args into transform
     #[allow(clippy::boxed_local)]
     pub fn resolve_special_func(&mut self, func: Box<Func>, needs_window: bool) -> Result<Expr> {
+        let body_span = func.body.span;
         let internal_name = func.body.kind.into_internal().unwrap();
 
         let (kind, input) = match internal_name.as_str() {
             "select" => {
-                let [assigns, tbl] = unpack::<2>(func.args);
+                let [assigns, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let assigns = Box::new(self.coerce_into_tuple(assigns)?);
                 (TransformKind::Select { assigns }, tbl)
             }
             "filter" => {
-                let [filter, tbl] = unpack::<2>(func.args);
+                let [filter, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let filter = Box::new(filter);
                 (TransformKind::Filter { filter }, tbl)
             }
             "derive" => {
-                let [assigns, tbl] = unpack::<2>(func.args);
+                let [assigns, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let assigns = Box::new(self.coerce_into_tuple(assigns)?);
                 (TransformKind::Derive { assigns }, tbl)
             }
             "aggregate" => {
-                let [assigns, tbl] = unpack::<2>(func.args);
+                let [assigns, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let assigns = Box::new(self.coerce_into_tuple(assigns)?);
                 (TransformKind::Aggregate { assigns }, tbl)
             }
             "sort" => {
-                let [by, tbl] = unpack::<2>(func.args);
+                let [by, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let by = self
                     .coerce_into_tuple(by)?
@@ -69,7 +70,7 @@ impl Resolver<'_> {
                 (TransformKind::Sort { by }, tbl)
             }
             "take" => {
-                let [expr, tbl] = unpack::<2>(func.args);
+                let [expr, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let range = if let ExprKind::Literal(Literal::Integer(n)) = expr.kind {
                     range_from_ints(None, Some(n))
@@ -95,7 +96,7 @@ impl Resolver<'_> {
                 (TransformKind::Take { range }, tbl)
             }
             "join" => {
-                let [side, with, filter, tbl] = unpack::<4>(func.args);
+                let [side, with, filter, tbl] = unpack::<4>(func.args, &internal_name, body_span)?;
 
                 let side = {
                     let span = side.span;
@@ -128,7 +129,7 @@ impl Resolver<'_> {
                 (TransformKind::Join { side, with, filter }, tbl)
             }
             "group" => {
-                let [by, pipeline, tbl] = unpack::<3>(func.args);
+                let [by, pipeline, tbl] = unpack::<3>(func.args, &internal_name, body_span)?;
 
                 let by = Box::new(self.coerce_into_tuple(by)?);
 
@@ -158,7 +159,8 @@ impl Resolver<'_> {
                 (TransformKind::Group { by, pipeline }, tbl)
             }
             "window" => {
-                let [rows, range, expanding, rolling, pipeline, tbl] = unpack::<6>(func.args);
+                let [rows, range, expanding, rolling, pipeline, tbl] =
+                    unpack::<6>(func.args, &internal_name, body_span)?;
 
                 let expanding = {
                     let as_bool = expanding.kind.as_literal().and_then(|l| l.as_boolean());
@@ -236,7 +238,7 @@ impl Resolver<'_> {
                 (transform_kind, tbl)
             }
             "append" => {
-                let [by, bottom, top] = unpack::<3>(func.args);
+                let [by, bottom, top] = unpack::<3>(func.args, &internal_name, body_span)?;
 
                 let by_name = {
                     let span = by.span;
@@ -297,7 +299,7 @@ impl Resolver<'_> {
                 }
             }
             "loop" => {
-                let [pipeline, tbl] = unpack::<2>(func.args);
+                let [pipeline, tbl] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let pipeline = self.fold_by_simulating_eval(pipeline, &tbl)?;
 
@@ -307,7 +309,7 @@ impl Resolver<'_> {
             "in" => {
                 // yes, this is not a transform, but this is the most appropriate place for it
 
-                let [pattern, value] = unpack::<2>(func.args);
+                let [pattern, value] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 if pattern.ty.as_ref().is_some_and(|x| x.kind.is_array()) {
                     return Ok(Expr::new(ExprKind::RqOperator {
@@ -344,7 +346,7 @@ impl Resolver<'_> {
             "tuple_reduce" => {
                 // yes, this is not a transform, but this is the most appropriate place for it
 
-                let [init, func, list] = unpack::<3>(func.args);
+                let [init, func, list] = unpack::<3>(func.args, &internal_name, body_span)?;
                 let list_span = list.span;
                 let list_items = tuple_items(list, "`tuple_reduce`")?;
                 let num_items = list_items.len();
@@ -388,7 +390,7 @@ impl Resolver<'_> {
             "tuple_map" => {
                 // yes, this is not a transform, but this is the most appropriate place for it
 
-                let [func, list] = unpack::<2>(func.args);
+                let [func, list] = unpack::<2>(func.args, &internal_name, body_span)?;
                 // `list` is cloned because its other fields are kept on the result.
                 let list_items = tuple_items(list.clone(), "`tuple_map`")?;
 
@@ -414,7 +416,7 @@ impl Resolver<'_> {
             "tuple_zip" => {
                 // yes, this is not a transform, but this is the most appropriate place for it
 
-                let [a, b] = unpack::<2>(func.args);
+                let [a, b] = unpack::<2>(func.args, &internal_name, body_span)?;
                 let a = tuple_items(a, "`tuple_zip`")?;
                 let b = tuple_items(b, "`tuple_zip`")?;
 
@@ -427,7 +429,7 @@ impl Resolver<'_> {
             }
 
             "tuple_uniq" => {
-                let [take, list] = unpack::<2>(func.args);
+                let [take, list] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let take_late = {
                     let span = take.span;
@@ -487,7 +489,7 @@ impl Resolver<'_> {
             }
 
             "tuple_reverse" => {
-                let [list] = unpack::<1>(func.args);
+                let [list] = unpack::<1>(func.args, &internal_name, body_span)?;
                 let list_items = tuple_items(list, "`tuple_reverse`")?;
 
                 log::trace!("tuple_reverse: {list_items:#?}");
@@ -500,7 +502,7 @@ impl Resolver<'_> {
             "_eq" => {
                 // yes, this is not a transform, but this is the most appropriate place for it
 
-                let [list] = unpack::<1>(func.args);
+                let [list] = unpack::<1>(func.args, &internal_name, body_span)?;
                 let span = list.span;
                 let list = tuple_items(list, "`std._eq`")?;
                 let [a, b]: [Expr; 2] = list.try_into().map_err(|list: Vec<Expr>| {
@@ -519,7 +521,7 @@ impl Resolver<'_> {
             "from_text" => {
                 // yes, this is not a transform, but this is the most appropriate place for it
 
-                let [format, text_expr] = unpack::<2>(func.args);
+                let [format, text_expr] = unpack::<2>(func.args, &internal_name, body_span)?;
 
                 let text = match text_expr.kind {
                     ExprKind::Literal(Literal::String(text)) => text,
@@ -1265,8 +1267,22 @@ impl Lineage {
 
 /// Expects closure's args to be resolved.
 /// Note that named args are before positional args, in order of declaration.
-fn unpack<const P: usize>(func_args: Vec<Expr>) -> [Expr; P] {
-    func_args.try_into().expect("bad special function cast")
+///
+/// The arity comes from the std declaration, but a user function can declare
+/// itself `internal <name>` with any parameters, so a mismatch is a user error.
+fn unpack<const P: usize>(
+    func_args: Vec<Expr>,
+    internal_name: &str,
+    span: Option<Span>,
+) -> Result<[Expr; P]> {
+    func_args.try_into().map_err(|args: Vec<Expr>| {
+        Error::new(Reason::Expected {
+            who: Some(format!("`internal {internal_name}`")),
+            expected: format!("{P} parameters"),
+            found: format!("{}", args.len()),
+        })
+        .with_span(span)
+    })
 }
 
 mod from_text {

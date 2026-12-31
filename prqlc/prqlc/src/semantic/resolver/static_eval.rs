@@ -23,6 +23,19 @@ impl super::Resolver<'_> {
 
 fn static_eval_rq_operator(mut expr: Expr) -> Expr {
     let (name, mut args) = expr.kind.into_rq_operator().unwrap();
+
+    // A user function declared `internal std.<op>` can pass any number of
+    // args; leave such a call unevaluated rather than index past them.
+    let arity = match name.as_str() {
+        "std.not" | "std.neg" => 1,
+        "std.eq" | "std.ne" | "std.and" | "std.or" | "std.coalesce" => 2,
+        _ => args.len(),
+    };
+    if args.len() != arity {
+        expr.kind = ExprKind::RqOperator { name, args };
+        return expr;
+    }
+
     match name.as_str() {
         "std.not" => {
             if let ExprKind::Literal(Literal::Boolean(val)) = &args[0].kind {

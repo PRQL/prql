@@ -230,6 +230,26 @@ fn process_date_trunc(
     {
         use crate::sql::dialect::{BigQueryDialect, MsSqlDialect};
 
+        // BigQuery and MSSQL take the unit as a bare keyword rather than a
+        // string, so it's written into the SQL as is. Anything but a word, or
+        // a word with one word in parentheses such as BigQuery's
+        // `WEEK(MONDAY)`, would change the query around it; which units are
+        // valid is left to the database, as on the other dialects.
+        let is_keyword_dialect =
+            ctx.dialect.is::<BigQueryDialect>() || ctx.dialect.is::<MsSqlDialect>();
+        let is_word =
+            |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let is_keyword_unit = match unit.split_once('(') {
+            None => is_word(unit),
+            Some((part, rest)) => is_word(part) && rest.strip_suffix(')').is_some_and(is_word),
+        };
+        if is_keyword_dialect && !is_keyword_unit {
+            return Err(Error::new_simple(format!(
+                "`std.date.trunc` requires a unit that is a single word, such as \"day\", or a word with an argument, such as \"week(monday)\", but got {unit:?}"
+            ))
+            .with_span(unit_expr.span));
+        }
+
         if ctx.dialect.is::<BigQueryDialect>() {
             // BigQuery: DATE_TRUNC(col, DAY) — unit is an unquoted uppercase keyword
             let col = translate_expr(col_expr.clone(), ctx)?.into_ast();
@@ -625,7 +645,12 @@ fn collect_concat_args(expr: &rq::Expr) -> Vec<&rq::Expr> {
 fn try_into_between(expr: rq::Expr, ctx: &mut Context) -> Result<Option<sql_ast::Expr>> {
     match expr.kind {
         rq::ExprKind::Operator { name, args } if name == "std.and" => {
-            let [a, b]: [_; 2] = args.try_into().unwrap();
+            // A user function declared `internal std.and` (or `std.gte` /
+            // `std.lte`) can pass any number of args; only rewrite the
+            // two-arg shape and leave the rest to the generic path.
+            let Ok([a, b]) = <[_; 2]>::try_from(args) else {
+                return Ok(None);
+            };
 
             match (a.kind, b.kind) {
                 (
@@ -638,8 +663,11 @@ fn try_into_between(expr: rq::Expr, ctx: &mut Context) -> Result<Option<sql_ast:
                         args: b_args,
                     },
                 ) if a_name == "std.gte" && b_name == "std.lte" => {
-                    let [a_l, a_r]: [_; 2] = a_args.try_into().unwrap();
-                    let [b_l, b_r]: [_; 2] = b_args.try_into().unwrap();
+                    let (Ok([a_l, a_r]), Ok([b_l, b_r])) =
+                        (<[_; 2]>::try_from(a_args), <[_; 2]>::try_from(b_args))
+                    else {
+                        return Ok(None);
+                    };
 
                     // We need for the values on each arm to be the same; e.g. x
                     // > 3 and x < 5
