@@ -574,6 +574,44 @@ fn test_sqlite_integer_division() {
 }
 
 #[test]
+fn test_sqlite_all_any_in_window() {
+    // SQLite has no BOOL_AND / BOOL_OR, so `all` / `any` are built from
+    // MIN / MAX. The window's `OVER` has to follow the aggregate call, not a
+    // comparison wrapped around it.
+    assert_snapshot!(compile_with_sql_dialect(r#"
+    from t
+    group g (derive {a = all (b || c), o = any b})
+    "#, sql::Dialect::SQLite).unwrap(), @"
+    SELECT
+      *,
+      MIN(
+        (
+          b
+          OR c
+        ) > 0
+      ) OVER (
+        PARTITION BY
+          g) AS a,
+      MAX(b > 0) OVER (
+        PARTITION BY
+          g) AS o
+    FROM
+      t
+    ");
+
+    assert_snapshot!(compile_with_sql_dialect(r#"
+    from t
+    aggregate {a = all b, o = any b}
+    "#, sql::Dialect::SQLite).unwrap(), @"
+    SELECT
+      COALESCE(MIN(b > 0), TRUE) AS a,
+      COALESCE(MAX(b > 0), FALSE) AS o
+    FROM
+      t
+    ");
+}
+
+#[test]
 fn test_between_optimization() {
     // Regression test: >= and <= on same column should produce BETWEEN
     assert_snapshot!(compile(r#"
