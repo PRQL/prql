@@ -99,6 +99,17 @@ pub(super) fn split_off_back(
             break;
         }
 
+        // Two `take`s can only be one LIMIT if they have the same order. It can differ
+        // even without a Sort between them, as a later `group` drops that.
+        if let SqlTransform::Super(Transform::Take(take)) = &transform {
+            if curr_pipeline_rev.iter().any(|t| {
+                matches!(t, SqlTransform::Super(Transform::Take(later)) if later.sort != take.sort)
+            }) {
+                pipeline.push(transform);
+                break;
+            }
+        }
+
         // anchor and record all requirements
         let required = get_requirements(&transform, &following_transforms, &inputs_required);
         log::debug!(".. transform {} requires {required:?}", transform.as_str(),);
@@ -578,11 +589,15 @@ pub(super) fn get_requirements(
             // Since there is aggregation anyway, columns can have any complexity
             .allow_up_to(Complexity::highest()),
 
-        Super(Transform::Take(rq::Take { range, .. })) => [&range.start, &range.end]
+        Super(Transform::Take(rq::Take { range, sort, .. })) => [&range.start, &range.end]
             .into_iter()
             .flatten()
             .map(Requirements::from_expr)
-            .fold(Requirements::default(), Requirements::append),
+            .fold(
+                Requirements::from_cids(sort.iter().map(|s| &s.column))
+                    .allow_up_to(Complexity::Aggregation),
+                Requirements::append,
+            ),
 
         SqlTransform::Join { filter, .. } => Requirements::from_expr(filter),
 
