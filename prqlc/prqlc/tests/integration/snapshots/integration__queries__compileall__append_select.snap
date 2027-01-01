@@ -5,94 +5,118 @@ input_file: prqlc/prqlc/tests/integration/queries/append_select.prql
 ---
 --- generic
 +++ postgres
-@@ -1,25 +1,19 @@
--SELECT
--  *
--FROM
--  (
--    SELECT
--      billing_country,
--      invoice_id
--    FROM
--      invoices
--    LIMIT
--      6 OFFSET 9
--  ) AS table_2
-+(
-+  SELECT
-+    billing_country,
-+    invoice_id
-+  FROM
-+    invoices
-+  LIMIT
-+    6 OFFSET 9
-+)
- UNION ALL
--SELECT
--  *
--FROM
--  (
--    SELECT
--      billing_country,
--      invoice_id
--    FROM
--      invoices
--    LIMIT
--      6 OFFSET 39
--  ) AS table_3
-+(
-+  SELECT
-+    billing_country,
-+    invoice_id
-+  FROM
-+    invoices
-+  LIMIT
-+    6 OFFSET 39
-+)
+@@ -1,35 +1,29 @@
+ WITH
+ table_1 AS (
+-  SELECT
+-    *
+-  FROM
+-    (
+-      SELECT
+-        customer_id,
+-        invoice_id,
+-        billing_country
+-      FROM
+-        invoices
+-      LIMIT
+-        6 OFFSET 9
+-    ) AS table_3
++  (
++    SELECT
++      customer_id,
++      invoice_id,
++      billing_country
++    FROM
++      invoices
++    LIMIT
++      6 OFFSET 9
++  )
+   UNION ALL
+-  SELECT
+-    *
+-  FROM
+-    (
+-      SELECT
+-        customer_id,
+-        invoice_id,
+-        billing_country
+-      FROM
+-        invoices
+-      LIMIT
+-        6 OFFSET 39
+-    ) AS table_4
++  (
++    SELECT
++      customer_id,
++      invoice_id,
++      billing_country
++    FROM
++      invoices
++    LIMIT
++      6 OFFSET 39
++  )
+ )
+ SELECT
+   billing_country,
+   invoice_id
+ FROM
+   table_1
 
 --- generic
 +++ redshift
-@@ -1,25 +1,19 @@
--SELECT
--  *
--FROM
--  (
--    SELECT
--      billing_country,
--      invoice_id
--    FROM
--      invoices
--    LIMIT
--      6 OFFSET 9
--  ) AS table_2
-+(
-+  SELECT
-+    billing_country,
-+    invoice_id
-+  FROM
-+    invoices
-+  LIMIT
-+    6 OFFSET 9
-+)
- UNION ALL
--SELECT
--  *
--FROM
--  (
--    SELECT
--      billing_country,
--      invoice_id
--    FROM
--      invoices
--    LIMIT
--      6 OFFSET 39
--  ) AS table_3
-+(
-+  SELECT
-+    billing_country,
-+    invoice_id
-+  FROM
-+    invoices
-+  LIMIT
-+    6 OFFSET 39
-+)
+@@ -1,35 +1,29 @@
+ WITH
+ table_1 AS (
+-  SELECT
+-    *
+-  FROM
+-    (
+-      SELECT
+-        customer_id,
+-        invoice_id,
+-        billing_country
+-      FROM
+-        invoices
+-      LIMIT
+-        6 OFFSET 9
+-    ) AS table_3
++  (
++    SELECT
++      customer_id,
++      invoice_id,
++      billing_country
++    FROM
++      invoices
++    LIMIT
++      6 OFFSET 9
++  )
+   UNION ALL
+-  SELECT
+-    *
+-  FROM
+-    (
+-      SELECT
+-        customer_id,
+-        invoice_id,
+-        billing_country
+-      FROM
+-        invoices
+-      LIMIT
+-        6 OFFSET 39
+-    ) AS table_4
++  (
++    SELECT
++      customer_id,
++      invoice_id,
++      billing_country
++    FROM
++      invoices
++    LIMIT
++      6 OFFSET 39
++  )
+ )
+ SELECT
+   billing_country,
+   invoice_id
+ FROM
+   table_1
