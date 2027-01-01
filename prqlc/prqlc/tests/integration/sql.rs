@@ -592,7 +592,7 @@ fn test_sqlite_all_any_in_window() {
       ) OVER (
         PARTITION BY
           g) AS a,
-      MAX(b > 0) OVER (
+      MAX((b) > 0) OVER (
         PARTITION BY
           g) AS o
     FROM
@@ -604,26 +604,28 @@ fn test_sqlite_all_any_in_window() {
     aggregate {a = all b, o = any b}
     "#, sql::Dialect::SQLite).unwrap(), @"
     SELECT
-      COALESCE(MIN(b > 0), TRUE) AS a,
-      COALESCE(MAX(b > 0), FALSE) AS o
+      COALESCE(MIN((b) > 0), TRUE) AS a,
+      COALESCE(MAX((b) > 0), FALSE) AS o
     FROM
       t
     ");
 
-    // SQLite ranks `LIKE`, `BETWEEN` and `IN` below `>`, so they need
-    // parentheses before `> 0`.
+    // SQLite ranks `LIKE`, `BETWEEN` and `IN` below `>`, and an s-string is
+    // never parenthesized by prqlc, so each needs parentheses before `> 0`.
     assert_snapshot!(compile_with_sql_dialect(r#"
     from t
     aggregate {
       a = all (text.contains "a" x),
       b = any (x | in 1..5),
       c = any (x | in [1, 2]),
+      d = all s"status = 'ok'",
     }
     "#, sql::Dialect::SQLite).unwrap(), @"
     SELECT
       COALESCE(MIN((x LIKE '%' || 'a' || '%') > 0), TRUE) AS a,
       COALESCE(MAX((x BETWEEN 1 AND 5) > 0), FALSE) AS b,
-      COALESCE(MAX((x IN (1, 2)) > 0), FALSE) AS c
+      COALESCE(MAX((x IN (1, 2)) > 0), FALSE) AS c,
+      COALESCE(MIN((status = 'ok') > 0), TRUE) AS d
     FROM
       t
     ");
