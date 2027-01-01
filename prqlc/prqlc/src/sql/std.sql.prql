@@ -453,13 +453,14 @@ module redshift {
 
 module sqlite {
   # SQLite has no `BOOL_AND` / `BOOL_OR`. The comparison goes inside the
-  # aggregate so that a window's `OVER` follows the aggregate call; `> 0`
-  # binds at `6`, so the argument needs `7`.
+  # aggregate so that a window's `OVER` follows the aggregate call. SQLite
+  # ranks `LIKE`, `BETWEEN` and `IN` below `>`, though prqlc gives them `7`,
+  # so the argument needs `8` to parenthesize them.
   @{window_frame=true, coalesce="TRUE"}
-  let all = column -> s"MIN({column:7} > 0)"
+  let all = column -> s"MIN({column:8} > 0)"
 
   @{window_frame=true, coalesce="FALSE"}
-  let any = column -> s"MAX({column:7} > 0)"
+  let any = column -> s"MAX({column:8} > 0)"
 
   @{window_frame=true, coalesce="''"}
   let concat_array = column -> s"GROUP_CONCAT({column:0}, '')"
