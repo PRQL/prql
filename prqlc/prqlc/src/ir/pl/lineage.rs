@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{Debug, Display, Formatter};
 
 use enum_as_inner::EnumAsInner;
@@ -19,6 +19,12 @@ pub struct Lineage {
     // A hack that allows name retention when applying `ExprKind::All { except }`
     #[serde(skip)]
     pub prev_columns: Vec<LineageColumn>,
+
+    /// Columns that merely refer to a column of an input, as `target_id` of the
+    /// column -> id of the input. A column's name can't tell this, because
+    /// renaming the relation moves all of its columns under the new name.
+    #[serde(skip)]
+    pub input_refs: HashMap<usize, usize>,
 
     /// The target of each column whose name a later column of another input has
     /// too, as `t.id` in `select {t.id, u.id}`. Its full name still refers to
