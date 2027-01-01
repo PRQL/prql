@@ -1689,7 +1689,7 @@ fn test_rn_ids_are_unique() {
         *,
         ROW_NUMBER() OVER (
           PARTITION BY
-            y_id) AS _expr_1
+            y_id) AS _expr_2
       FROM
         y_orig
     ),
@@ -1702,7 +1702,7 @@ fn test_rn_ids_are_unique() {
       FROM
         table_1
       WHERE
-        _expr_1 <= 2
+        _expr_2 <= 2
     )
     SELECT
       *
