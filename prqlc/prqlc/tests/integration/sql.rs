@@ -574,6 +574,64 @@ fn test_sqlite_integer_division() {
 }
 
 #[test]
+fn test_sqlite_all_any_in_window() {
+    // SQLite has no BOOL_AND / BOOL_OR, so `all` / `any` are built from
+    // MIN / MAX. The window's `OVER` has to follow the aggregate call, not a
+    // comparison wrapped around it.
+    assert_snapshot!(compile_with_sql_dialect(r#"
+    from t
+    group g (derive {a = all (b || c), o = any b})
+    "#, sql::Dialect::SQLite).unwrap(), @"
+    SELECT
+      *,
+      MIN(
+        (
+          b
+          OR c
+        ) > 0
+      ) OVER (
+        PARTITION BY
+          g) AS a,
+      MAX((b) > 0) OVER (
+        PARTITION BY
+          g) AS o
+    FROM
+      t
+    ");
+
+    assert_snapshot!(compile_with_sql_dialect(r#"
+    from t
+    aggregate {a = all b, o = any b}
+    "#, sql::Dialect::SQLite).unwrap(), @"
+    SELECT
+      COALESCE(MIN((b) > 0), TRUE) AS a,
+      COALESCE(MAX((b) > 0), FALSE) AS o
+    FROM
+      t
+    ");
+
+    // SQLite ranks `LIKE`, `BETWEEN` and `IN` below `>`, and an s-string is
+    // never parenthesized by prqlc, so each needs parentheses before `> 0`.
+    assert_snapshot!(compile_with_sql_dialect(r#"
+    from t
+    aggregate {
+      a = all (text.contains "a" x),
+      b = any (x | in 1..5),
+      c = any (x | in [1, 2]),
+      d = all s"status = 'ok'",
+    }
+    "#, sql::Dialect::SQLite).unwrap(), @"
+    SELECT
+      COALESCE(MIN((x LIKE '%' || 'a' || '%') > 0), TRUE) AS a,
+      COALESCE(MAX((x BETWEEN 1 AND 5) > 0), FALSE) AS b,
+      COALESCE(MAX((x IN (1, 2)) > 0), FALSE) AS c,
+      COALESCE(MIN((status = 'ok') > 0), TRUE) AS d
+    FROM
+      t
+    ");
+}
+
+#[test]
 fn test_between_optimization() {
     // Regression test: >= and <= on same column should produce BETWEEN
     assert_snapshot!(compile(r#"

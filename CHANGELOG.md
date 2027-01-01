@@ -36,6 +36,9 @@
 
 **Fixes**:
 
+- On `sql.sqlite`, `all` and `any` used as window functions, such as in
+  `group g (derive {a = all b})`, compile to `MIN((b) > 0) OVER (...)` rather
+  than `MIN(b) > 0 OVER (...)`, which SQLite rejects. (@prql-bot, #6795)
 - A user function declared `internal` with a different number of parameters than
   the std declaration it names now reports an error instead of crashing the
   compiler. (@prql-bot, #6794)
