@@ -922,6 +922,24 @@ mod tests {
     }
 
     #[test]
+    fn case_missing_comma() {
+        // Points at the item after the missing comma, not at the `->` of the
+        // enclosing function
+        let source = r#"lo -> (
+          from x
+          derive {
+            b = case [
+              a < lo => a
+              true => null
+            ],
+          }
+        )"#;
+        let errors = parse_expr_call_complete(source).unwrap_err();
+        let span = errors[0].span.unwrap();
+        assert_eq!(&source[span.start..span.end], "true");
+    }
+
+    #[test]
     fn args_in_parens() {
         // Ensure function arguments allow parentheses
         assert_yaml_snapshot!(
