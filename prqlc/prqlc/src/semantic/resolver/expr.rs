@@ -529,7 +529,7 @@ impl Resolver<'_> {
     }
 }
 
-fn ty_of_lineage(lineage: &pl::Lineage) -> Ty {
+pub(super) fn ty_of_lineage(lineage: &pl::Lineage) -> Ty {
     Ty::relation(
         lineage
             .columns
