@@ -106,6 +106,12 @@ nodes:
   - 13
   - 16
   parent: 38
+- id: 18
+  kind: Tuple
+  span: 1:59-67
+  children:
+  - 19
+  - 20
 - id: 19
   kind: Ident
   ident: !Ident
@@ -114,7 +120,7 @@ nodes:
   - album_id
   targets:
   - 14
-  parent: 21
+  parent: 18
 - id: 20
   kind: Ident
   ident: !Ident
@@ -123,13 +129,7 @@ nodes:
   - genre_id
   targets:
   - 15
-  parent: 21
-- id: 21
-  kind: Tuple
-  span: 1:59-67
-  children:
-  - 19
-  - 20
+  parent: 18
 - id: 38
   kind: 'TransformCall: Take'
   span: 1:69-75
