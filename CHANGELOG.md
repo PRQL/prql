@@ -61,6 +61,9 @@
   Functions, links Markdown index entries to their headings' anchors (`#my-f`
   for `` `my f` ``), and writes types as PRQL, such as `{a = int}`, rather than
   as their internal debug form. (@prql-bot, #6780)
+- `alias.*` on an aliased subquery that joins several inputs, such as
+  `from j = (from t | join u (==id)) | select {j.*}`, lists every input's
+  columns rather than only the last input's wildcard. (@prql-bot, #6760)
 - The `prqlc compile --debug-log` HTML page no longer drops a named argument
   called `ty`. (@prql-bot, #6782)
 - `prqlc fmt` no longer panics on a statement longer than about 44,000

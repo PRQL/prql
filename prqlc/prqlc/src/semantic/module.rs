@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    NS_DEFAULT_DB, NS_INFER, NS_INFER_MODULE, NS_MAIN, NS_PARAM, NS_QUERY_DEF, NS_SELF,
-    NS_SHADOWING_COL, NS_STD, NS_THAT, NS_THIS,
+    NS_DEFAULT_DB, NS_INFER, NS_INFER_MODULE, NS_INPUT_WILDCARD, NS_MAIN, NS_PARAM, NS_QUERY_DEF,
+    NS_SELF, NS_SHADOWING_COL, NS_STD, NS_THAT, NS_THIS,
 };
 use crate::ir::decl::{Decl, DeclKind, Module, RootModule, TableDecl, TableExpr};
 use crate::ir::pl::{Annotation, Expr, Ident, Lineage, LineageColumn};
@@ -244,6 +244,23 @@ impl Module {
 
         let lin_ty = *ty_of_lineage(lineage).kind.into_array().unwrap().unwrap();
 
+        // The inputs of an aliased subquery all take its alias, so share a
+        // namespace. A named column that a wildcard there leaves out (such as a
+        // `group` key) is still listed by that wildcard's `*`, so the
+        // namespace's expansion must not list it again.
+        let shares_namespace =
+            |name: &String| lineage.inputs.iter().filter(|i| &i.name == name).count() > 1;
+        let excepted_by_shared_wildcard: HashSet<(&String, &String)> = (lineage.columns.iter())
+            .filter_map(|column| match column {
+                LineageColumn::All { input_id, except } => lineage
+                    .find_input(*input_id)
+                    .filter(|input| shares_namespace(&input.name))
+                    .map(|input| except.iter().map(move |col| (&input.name, col))),
+                LineageColumn::Single { .. } => None,
+            })
+            .flatten()
+            .collect();
+
         for (col_index, column) in lineage.columns.iter().enumerate() {
             // determine input name
             let input_name = match column {
@@ -318,6 +335,10 @@ impl Module {
                             order: col_index + 1,
                             ..Default::default()
                         };
+                        if shares_namespace(&input.name) {
+                            let name = format!("{NS_INPUT_WILDCARD}{}", col_index + 1);
+                            ns.names.insert(name, decl.clone());
+                        }
                         ns.names.insert(NS_INFER.to_string(), decl);
 
                         // An inferred column is added to the table that `_self`
@@ -336,10 +357,14 @@ impl Module {
                     target_id,
                     ..
                 } => {
+                    // Order 0 keeps a column out of a shared namespace's
+                    // expansion, as for an inferred column.
+                    let excepted = (input_name.zip(Some(&name.name)))
+                        .is_some_and(|key| excepted_by_shared_wildcard.contains(&key));
                     let decl = Decl {
                         kind: DeclKind::Column(*target_id),
                         declared_at: None,
-                        order: col_index + 1,
+                        order: if excepted { 0 } else { col_index + 1 },
                         shadowed: lineage.is_shadowed(column),
                         ..Default::default()
                     };

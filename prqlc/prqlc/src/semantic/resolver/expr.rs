@@ -1,12 +1,13 @@
 use itertools::Itertools;
 
-use crate::ir::decl::{DeclKind, Module};
+use crate::ir::decl::{Decl, DeclKind, Module};
 use crate::ir::pl;
 use crate::ir::pl::PlFold;
 use crate::pr::{Ty, TyKind, TyTupleField};
 use crate::semantic::resolver::{flatten, types, Resolver};
 use crate::semantic::{
-    write_pl, NS_INFER, NS_SELF, NS_SHADOWING_COL, NS_THAT, NS_THIS, STD_LIB_SOURCE_ID,
+    write_pl, NS_INFER, NS_INPUT_WILDCARD, NS_SELF, NS_SHADOWING_COL, NS_THAT, NS_THIS,
+    STD_LIB_SOURCE_ID,
 };
 use crate::utils::IdGenerator;
 use crate::Result;
@@ -420,24 +421,39 @@ impl Resolver<'_> {
         prefix: &[&String],
         module: &Module,
     ) -> Vec<(usize, pl::Expr)> {
-        if let Some(decl) = module.names.get(NS_INFER) {
-            let wildcard_field = pl::Expr {
-                id: Some(id.gen()),
-                target_id: decl.declared_at,
-                flatten: true,
-                ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
-                ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
-            };
-            // the wildcard sorts at its own position, which a column of the
-            // same input selected before it doesn't move
-            return vec![(decl.order, wildcard_field)];
+        let mut wildcard_field = |decl: &Decl| pl::Expr {
+            id: Some(id.gen()),
+            target_id: decl.declared_at,
+            flatten: true,
+            ty: Some(Ty::new(TyKind::Tuple(vec![TyTupleField::Wildcard(None)]))),
+            ..pl::Expr::new(pl::Ident::from_name(NS_SELF))
+        };
+
+        // A namespace shared by the inputs of an aliased subquery lists each
+        // input's wildcard and named column at its frame position. Columns of
+        // order 0 (inferred ones, and those a wildcard leaves out) are
+        // covered by the wildcards.
+        let mut fields = Vec::new();
+        for (name, decl) in &module.names {
+            if name.starts_with(NS_INPUT_WILDCARD) {
+                fields.push((decl.order, None, wildcard_field(decl)));
+            }
         }
 
-        let mut fields = Vec::new();
+        // Otherwise a wildcard stands for the namespace's single input as a
+        // whole, including the columns inferred into it.
+        if let (true, Some(decl)) = (fields.is_empty(), module.names.get(NS_INFER)) {
+            return vec![(decl.order, wildcard_field(decl))];
+        }
+        let has_wildcard = !fields.is_empty();
+
         for (name, decl) in module.names.iter().sorted_by_key(|(_, d)| d.order) {
             // a column nested here only to shadow the relation's name is not
             // part of the relation's own wildcard expansion
             if name == NS_SHADOWING_COL {
+                continue;
+            }
+            if has_wildcard && decl.order == 0 {
                 continue;
             }
             let path = [prefix.to_vec(), vec![name]].concat();
@@ -451,6 +467,7 @@ impl Resolver<'_> {
                     let field = pl::Expr {
                         id: Some(id.gen()),
                         target_id: Some(*target_id),
+                        from_wildcard: has_wildcard,
                         ..pl::Expr::new(pl::Ident::from_path(path))
                     };
                     fields.push((decl.order, None, field));
@@ -551,4 +568,303 @@ fn step_overfills(func: &pl::Func, n_args: usize) -> bool {
         .and_then(|p| p.ty.as_ref())
         .is_some_and(|t| t.is_relation());
     takes_relation_last && n_args >= func.params.len().saturating_sub(func.args.len())
+}
+
+#[cfg(test)]
+mod test {
+    use insta::assert_snapshot;
+
+    #[test]
+    fn test_aliased_join_wildcard_lists_every_input() {
+        // #6759: the inputs of an aliased subquery share its namespace, and
+        // `j.*` listed only the last input's wildcard
+        let query = "
+        from j = (from t | join u (==id))
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.*,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+
+        let query = "
+        from j = (from t | select {id, a} | join u (==id))
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.id,
+          t.a,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
+
+    #[test]
+    fn test_aliased_join_wildcard_after_group() {
+        // a group key is left out of each input's wildcard, but the SQL `*`
+        // still includes it, so the key isn't listed again
+        let query = "
+        from j = (from t | join u (==id))
+        group {j.id} (derive {r = rank j.id})
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.*,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+
+        let query = "
+        from j = (from t | join u (==id))
+        group {j.id} (take 1)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                u.id) AS _expr_1
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_1 <= 1
+        ");
+    }
+
+    #[test]
+    fn test_aliased_join_wildcard_keeps_group_key_of_one_input() {
+        // #6761: a group key is left out only of the wildcard that covers it,
+        // so a key that no wildcard covers is still listed
+        let query = "
+        from j = (from t | select {id, a} | join u (==id))
+        group {j.a} (derive {r = rank j.a})
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.a,
+          t.id,
+          u.*
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+
+        let query = "
+        from j = (from t | join u (==id) | select {t.*, u.b})
+        group {j.b} (take 1)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            u.b,
+            t.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                u.b) AS _expr_0
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_0 <= 1
+        ");
+
+        let query = "
+        from j = (from t | join u (==id) | derive {x = 1})
+        group {j.x} (take 1)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            1 AS x,
+            t.*,
+            u.*,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                1) AS _expr_1
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          *
+        FROM
+          table_0
+        WHERE
+          _expr_1 <= 1
+        ");
+    }
+
+    #[test]
+    fn test_joined_aliased_join_wildcard_lists_each_column_once() {
+        // a joined subquery is one table instance, so its inputs' wildcards
+        // are all the instance's `*`
+        let query = "
+        from v
+        join j = (from t | join u (==id)) (v.z == j.z)
+        select {v.w, j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          v.w,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // a column that the subquery excludes isn't read from its input table
+        let query = "
+        from v
+        join j = (from t | select !{t.b} | join u (==id)) (v.z == j.z)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // `j.id` written by the expansion is the instance's `id`, which the
+        // instance's `*` already includes
+        let query = "
+        from v
+        join j = (from t | select {id, a} | join u (==id)) (v.z == j.z)
+        select {j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            t.a,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // ...while a `j.id` the query writes is output again
+        let query = "
+        from v
+        join j = (from t | select {id, a} | join u (==id)) (v.z == j.z)
+        select {j.*, j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.id,
+            t.a,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          table_0.*,
+          table_0.id
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+
+        // `j` has one `id`, from `t`
+        let query = "
+        from v
+        join j = (from t | join u (==id) | select !{u.id}) (v.z == j.z)
+        select {v.w, j.*}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            t.*,
+            u.*
+          FROM
+            t
+            INNER JOIN u ON t.id = u.id
+        )
+        SELECT
+          v.w,
+          table_0.*
+        FROM
+          v
+          INNER JOIN table_0 ON v.z = table_0.z
+        ");
+    }
+
+    #[test]
+    fn test_aliased_join_wildcard_excludes_inferred_column() {
+        // `j` has one `id`, from `t`, but the shared namespace infers `j.id`
+        // into `u`, the last input
+        let query = "
+        prql target:sql.duckdb
+        from j = (from t | join u (==id) | select !{u.id})
+        select !{j.id}
+        ";
+        assert_snapshot!(crate::tests::compile(query).unwrap(), @"
+        SELECT
+          t.* EXCLUDE (id),
+          u.* EXCLUDE (id)
+        FROM
+          t
+          INNER JOIN u ON t.id = u.id
+        ");
+    }
 }

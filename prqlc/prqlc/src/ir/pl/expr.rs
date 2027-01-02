@@ -50,6 +50,12 @@ pub struct Expr {
     // TODO: maybe we should have a special ExprKind instead of this flag?
     #[serde(skip)]
     pub flatten: bool,
+
+    /// When true on an [Ident], the ident was written by the expansion of a
+    /// namespace that the inputs of an aliased subquery share, rather than by
+    /// the query. It refers to the subquery's column as it is.
+    #[serde(skip)]
+    pub from_wildcard: bool,
 }
 
 #[derive(

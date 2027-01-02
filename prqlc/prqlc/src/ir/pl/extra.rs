@@ -127,6 +127,7 @@ impl Expr {
             needs_window: false,
             alias: None,
             flatten: false,
+            from_wildcard: false,
         }
     }
 }

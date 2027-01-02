@@ -82,6 +82,7 @@ pub fn expand_expr(expr: pr::Expr) -> Result<pl::Expr> {
         lineage: None,
         needs_window: false,
         flatten: false,
+        from_wildcard: false,
     })
 }
 

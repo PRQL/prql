@@ -1072,7 +1072,9 @@ impl Lineage {
                         for excluded in &except_lineage.columns {
                             match excluded {
                                 LineageColumn::Single {
-                                    name: Some(name), ..
+                                    name: Some(name),
+                                    target_id: e_tid,
+                                    ..
                                 } => {
                                     // input_id comes from LineageColumn::All in self.columns,
                                     // which should reference valid inputs in self.inputs.
@@ -1080,7 +1082,19 @@ impl Lineage {
                                     // #5280 (join inside group) - see lowering.rs for the fix pattern.
                                     let input = self.find_input(input_id).unwrap();
                                     let ex_input_name = name.iter().next().unwrap();
-                                    if ex_input_name == &input.name {
+                                    // The inputs of an aliased subquery share its alias, so
+                                    // the name alone doesn't say which input's wildcard
+                                    // covers the column: only the input it resolved to does.
+                                    // A column inferred into the shared namespace resolves to
+                                    // the input its template names, though it could be in any
+                                    // of their wildcards.
+                                    let shares_name = (self.inputs.iter())
+                                        .filter(|i| i.name == input.name)
+                                        .count()
+                                        > 1;
+                                    let inferred = (self.find_input(*e_tid))
+                                        .is_some_and(|i| i.name == input.name);
+                                    if ex_input_name == &input.name && (!shares_name || inferred) {
                                         except.insert(name.name.clone());
                                     }
                                 }
@@ -1134,7 +1148,10 @@ impl Lineage {
 
         // special case: an ref that should be inlined because this node
         // might not exist in the resulting AST
-        if let Some(target_id) = expr.target_id.filter(|_| inline_refs) {
+        // A column ref that the expansion of an aliased subquery's namespace
+        // wrote also refers to the subquery's column as it is, so that a
+        // wildcard of the same subquery doesn't output that column again.
+        if let Some(target_id) = expr.target_id.filter(|_| inline_refs || expr.from_wildcard) {
             let ident = expr.kind.as_ident().unwrap().clone().pop_front().1.unwrap();
             let input = &self.find_input(target_id);
 
