@@ -55,14 +55,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
       - run: rustup target add ${{ inputs.target }}
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: wasm-bindgen-cli
         if: inputs.target == 'wasm32-unknown-unknown'
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-insta
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-nextest
       - run: ./.github/workflows/scripts/set_version.sh

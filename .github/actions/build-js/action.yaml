@@ -4,7 +4,7 @@ description: "Build the prqlc npm package, ready for `npm publish`."
 runs:
   using: composite
   steps:
-    - uses: baptiste0928/cargo-install@v3
+    - uses: ./.github/actions/cargo-install
       with:
         crate: wasm-pack
 
