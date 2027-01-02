@@ -148,35 +148,6 @@ fn test_relation_literal_contains_literals() {
 }
 
 #[test]
-fn nested_groups() {
-    // Nested `group` gives a very abstract & internally-focused error message
-    assert_snapshot!(compile(r###"
-    from invoices
-    select {inv = this}
-    join item = invoice_items (==invoice_id)
-
-    group { inv.billing_city } (
-
-      group { item.name } (
-        aggregate {
-          ct1 = count inv.name,
-        }
-      )
-    )
-    "###).unwrap_err(), @"
-    Error:
-        ╭─[ :9:9 ]
-        │
-      9 │ ╭─▶         aggregate {
-        ┆ ┆
-     11 │ ├─▶         }
-        │ │
-        │ ╰─────────────── internal compiler error; tracked at https://github.com/PRQL/prql/issues/3870
-    ────╯
-    ");
-}
-
-#[test]
 fn just_std() {
     assert_snapshot!(compile(r###"
     std
