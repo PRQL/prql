@@ -72,7 +72,7 @@ an index.
   Bitbucket, Sphinx and [more](https://pygments.org/faq/#who-uses-pygments). The
   grammar is upstream
   ([prql.py](https://github.com/pygments/pygments/blob/master/pygments/lexers/prql.py)).
-  See the [demo](https://pygments.org/demo/).
+  See the [demo](https://pygments.org/demo/?lexer=prql).
 
 - [Raku](https://raku.org/) — Grammar can be found at
   [`grammars/raku/`](https://github.com/PRQL/prql/tree/main/grammars/raku/).
