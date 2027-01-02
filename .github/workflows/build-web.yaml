@@ -23,13 +23,13 @@ jobs:
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3.3.0
 
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: mdbook
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: mdbook-footnote
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: wasm-pack
 

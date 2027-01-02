@@ -38,7 +38,7 @@ jobs:
           # and is EOL. Matches the pin in `.github/actions/build-js`.
           node-version: "24.x"
 
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: wasm-pack
 

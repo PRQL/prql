@@ -1,0 +1,44 @@
+name: cargo-install
+description: >
+  Install a crate with `baptiste0928/cargo-install`, retrying on failure.
+
+  That action looks up the crate in the crates.io index before checking its
+  cache, and doesn't retry, so without this one dropped connection fails the job
+  (#6800).
+inputs:
+  crate:
+    description: Name of the crate to install
+    required: true
+  version:
+    description: Version of the crate to install
+    default: latest
+
+runs:
+  using: composite
+  steps:
+    - id: first
+      uses: baptiste0928/cargo-install@v3
+      continue-on-error: true
+      with:
+        crate: ${{ inputs.crate }}
+        version: ${{ inputs.version }}
+
+    - if: steps.first.outcome == 'failure'
+      shell: bash
+      run: sleep 15
+    - id: second
+      if: steps.first.outcome == 'failure'
+      uses: baptiste0928/cargo-install@v3
+      continue-on-error: true
+      with:
+        crate: ${{ inputs.crate }}
+        version: ${{ inputs.version }}
+
+    - if: steps.second.outcome == 'failure'
+      shell: bash
+      run: sleep 45
+    - if: steps.second.outcome == 'failure'
+      uses: baptiste0928/cargo-install@v3
+      with:
+        crate: ${{ inputs.crate }}
+        version: ${{ inputs.version }}

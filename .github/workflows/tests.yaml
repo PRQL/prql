@@ -369,7 +369,7 @@ jobs:
       - name: 📂 Checkout code
         uses: actions/checkout@v7
 
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: lychee
 
@@ -425,14 +425,14 @@ jobs:
     steps:
       - name: 📂 Checkout code
         uses: actions/checkout@v7
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: mdbook
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: mdbook-footnote
       # the link checker
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: hyperlink
       - run: ./.github/workflows/scripts/set_version.sh
@@ -463,7 +463,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-llvm-cov
       - name: 💰 Cache
@@ -609,7 +609,7 @@ jobs:
     steps:
       - name: 📂 Checkout code
         uses: actions/checkout@v7
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-msrv
           # TODO: remove this version pinning
@@ -634,10 +634,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-hack
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-minimal-versions
       - run: ./.github/workflows/scripts/set_version.sh

@@ -56,6 +56,7 @@ updates:
       - ".github/actions/build-prqlc"
       - ".github/actions/build-prqlc-c"
       - ".github/actions/build-python"
+      - ".github/actions/cargo-install"
       - ".github/actions/tend-setup"
       - ".github/actions/time-compilation"
     commit-message:

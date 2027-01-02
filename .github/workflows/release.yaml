@@ -496,7 +496,7 @@ jobs:
     steps:
       - name: 📂 Checkout code
         uses: actions/checkout@v7
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-release
       # Currently, we can only check prqlc-parser which is not dependent other local crates with --dry-run.
@@ -516,7 +516,7 @@ jobs:
     steps:
       - name: 📂 Checkout code
         uses: actions/checkout@v7
-      - uses: baptiste0928/cargo-install@v3
+      - uses: ./.github/actions/cargo-install
         with:
           crate: cargo-release
       # Auth is via crates.io Trusted Publishing (GitHub Actions OIDC). One
