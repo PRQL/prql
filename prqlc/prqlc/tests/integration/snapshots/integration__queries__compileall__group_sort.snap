@@ -4,6 +4,49 @@ expression: "# mssql:test\nfrom tracks\nderive d = album_id + 1\ngroup d (\n    
 input_file: prqlc/prqlc/tests/integration/queries/group_sort.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,29 +1,29 @@
+ WITH
+ table_0 AS (
+   SELECT
+-    COALESCE(SUM(track_id), 0) AS n1,
+-    album_id + 1 AS _expr_0
++    COALESCE(SUM(tracks.track_id), 0) AS n1,
++    tracks.album_id + 1 AS _expr_0
+   FROM
+     tracks
+   GROUP BY
+-    album_id + 1
++    tracks.album_id + 1
+ ),
+ table_1 AS (
+   SELECT
+-    _expr_0 AS d1,
+-    n1,
+-    _expr_0
++    table_0._expr_0 AS d1,
++    table_0.n1,
++    table_0._expr_0
+   FROM
+     table_0
+   ORDER BY
+-    _expr_0
++    table_0._expr_0
+   LIMIT
+     10
+ )
+ SELECT
+-  d1,
+-  n1
++  table_1.d1,
++  table_1.n1
+ FROM
+   table_1
+ ORDER BY
+-  _expr_0
++  table_1._expr_0
+
+--- generic
 +++ mssql
 @@ -9,21 +9,21 @@
      album_id + 1
@@ -29,4 +72,4 @@ input_file: prqlc/prqlc/tests/integration/queries/group_sort.prql
  FROM
    table_1
  ORDER BY
-   d1
+   _expr_0

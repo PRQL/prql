@@ -16,7 +16,8 @@ input_file: prqlc/prqlc/tests/integration/queries/read_csv.prql
  ),
  table_2 AS (
    SELECT
-     *
+-    *
++    table_0.*
    FROM
      table_0
    UNION ALL
@@ -27,11 +28,13 @@ input_file: prqlc/prqlc/tests/integration/queries/read_csv.prql
 +    file ('data_file_root/media_types.json', 'Json')
  )
  SELECT
-   *
+-  *
++  table_2.*
  FROM
    table_2
  ORDER BY
-   media_type_id
+-  media_type_id
++  table_2.media_type_id
 
 --- generic
 +++ duckdb

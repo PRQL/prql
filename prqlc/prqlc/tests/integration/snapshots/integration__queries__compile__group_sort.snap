@@ -31,4 +31,4 @@ SELECT
 FROM
   table_1
 ORDER BY
-  d1
+  _expr_0

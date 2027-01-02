@@ -16,9 +16,11 @@ input_file: prqlc/prqlc/tests/integration/queries/sort_3.prql
  table_5 AS (
    SELECT
 -    track_id AS "AA",
-+    track_id AS `AA`,
-     genre_id,
-     album_id
+-    genre_id,
+-    album_id
++    table_0.track_id AS `AA`,
++    table_0.genre_id,
++    table_0.album_id
    FROM
      table_0
  ),
@@ -40,14 +42,15 @@ input_file: prqlc/prqlc/tests/integration/queries/sort_3.prql
    SELECT
 -    "AA",
 -    "AT",
-+    `AA`,
-+    `AT`,
-     genre_id
+-    genre_id
++    table_4.`AA`,
++    table_4.`AT`,
++    table_4.genre_id
    FROM
      table_4
    WHERE
 -    "AA" < 25
-+    `AA` < 25
++    table_4.`AA` < 25
  ),
  table_2 AS (
    SELECT

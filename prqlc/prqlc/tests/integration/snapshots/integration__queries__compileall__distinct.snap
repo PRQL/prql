@@ -3,4 +3,28 @@ source: prqlc/prqlc/tests/integration/queries.rs
 expression: "# mssql:test\nfrom tracks\nselect {album_id, genre_id}\ngroup tracks.* (take 1)\nsort tracks.*\n"
 input_file: prqlc/prqlc/tests/integration/queries/distinct.prql
 ---
-
+--- generic
++++ clickhouse
+@@ -1,16 +1,16 @@
+ WITH
+ table_0 AS (
+   SELECT DISTINCT
+-    album_id,
+-    genre_id
++    tracks.album_id,
++    tracks.genre_id
+   FROM
+     tracks
+ )
+ SELECT
+-  album_id,
+-  genre_id
++  table_0.album_id,
++  table_0.genre_id
+ FROM
+   table_0
+ ORDER BY
+-  album_id,
+-  genre_id
++  table_0.album_id,
++  table_0.genre_id

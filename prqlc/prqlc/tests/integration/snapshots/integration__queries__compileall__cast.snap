@@ -4,6 +4,37 @@ expression: "# mssql:test\nfrom tracks\nsort {-bytes}\nselect {\n    name,\n    
 input_file: prqlc/prqlc/tests/integration/queries/cast.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,20 +1,20 @@
+ WITH
+ table_0 AS (
+   SELECT
+-    name,
+-    CAST(album_id AS REAL) * 99 AS bin,
+-    bytes
++    tracks.name,
++    CAST(tracks.album_id AS REAL) * 99 AS bin,
++    tracks.bytes
+   FROM
+     tracks
+   ORDER BY
+-    bytes DESC
++    tracks.bytes DESC
+   LIMIT
+     20
+ )
+ SELECT
+-  name,
+-  bin
++  table_0.name,
++  table_0.bin
+ FROM
+   table_0
+ ORDER BY
+-  bytes DESC
++  table_0.bytes DESC
+
+--- generic
 +++ mssql
 @@ -1,20 +1,20 @@
  WITH

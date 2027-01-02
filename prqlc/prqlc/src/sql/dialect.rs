@@ -256,6 +256,12 @@ pub(super) trait DialectHandler: Any + Debug {
         None
     }
 
+    /// Whether a bare name refers to an alias of the SELECT before a column, even
+    /// in the SELECT itself and in WHERE.
+    fn aliases_shadow_columns(&self) -> bool {
+        false
+    }
+
     /// Whether a `*` next to other select items must be qualified, `t.*, x`
     /// rather than `*, x`.
     fn qualify_wildcard_beside_columns(&self) -> bool {
@@ -658,6 +664,11 @@ impl DialectHandler for MySqlDialect {
 }
 
 impl DialectHandler for ClickHouseDialect {
+    fn aliases_shadow_columns(&self) -> bool {
+        // https://clickhouse.com/docs/en/operations/settings/settings#prefer_column_name_to_alias
+        true
+    }
+
     fn ident_quote(&self) -> char {
         '`'
     }
@@ -1254,8 +1265,8 @@ mod tests {
         .unwrap();
         assert_snapshot!(sql, @r"
         SELECT
-          *,
-          formatDateTimeInJodaSyntax(d, 'HH ''o\'\'clock''') AS a
+          t.*,
+          formatDateTimeInJodaSyntax(t.d, 'HH ''o\'\'clock''') AS a
         FROM
           t
         ");

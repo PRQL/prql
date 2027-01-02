@@ -4,6 +4,27 @@ expression: "# mssql:test\nfrom a=albums\ntake 10\njoin tracks (==album_id)\ngro
 input_file: prqlc/prqlc/tests/integration/queries/group_all.prql
 ---
 --- generic
++++ clickhouse
+@@ -1,15 +1,15 @@
+ WITH
+ table_0 AS (
+   SELECT
+-    album_id,
+-    title
++    a.album_id,
++    a.title
+   FROM
+     albums AS a
+   LIMIT
+     10
+ )
+ SELECT
+   table_0.album_id,
+   table_0.title,
+   ROUND(COALESCE(SUM(tracks.unit_price), 0), 2) AS price
+ FROM
+
+--- generic
 +++ mssql
 @@ -1,19 +1,23 @@
  WITH
