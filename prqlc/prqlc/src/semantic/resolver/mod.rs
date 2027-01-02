@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use crate::ir::decl::RootModule;
+use crate::pr::Ident;
 use crate::utils::IdGenerator;
 
 mod expr;
@@ -41,6 +44,11 @@ pub struct Resolver<'a> {
     /// first error aborts the whole resolve and drops the resolver.
     in_flight_tuple_aliases: Vec<Vec<String>>,
 
+    /// References to a whole pipeline input (`from a | derive {x = a}`), by the
+    /// id of the tuple each was expanded into. Where a scalar is expected, such
+    /// a name is a column of the same name; see `column_of_input_ref`.
+    input_refs: HashMap<usize, Ident>,
+
     pub id: IdGenerator<usize>,
 }
 
@@ -53,6 +61,7 @@ impl Resolver<'_> {
             in_func_call_name: false,
             in_pipeline_step: false,
             in_flight_tuple_aliases: Vec::new(),
+            input_refs: HashMap::new(),
             id: IdGenerator::new(),
         }
     }

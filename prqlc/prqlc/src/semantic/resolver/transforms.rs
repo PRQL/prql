@@ -409,6 +409,8 @@ impl Resolver<'_> {
 
                 return Ok(Expr {
                     kind: ExprKind::Tuple(list_items),
+                    // these are new values, not a reference to `list`
+                    id: None,
                     ..list
                 });
             }

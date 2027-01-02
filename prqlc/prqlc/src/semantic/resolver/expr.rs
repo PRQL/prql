@@ -176,6 +176,7 @@ impl pl::PlFold for Resolver<'_> {
                         let ty = ty.clone();
 
                         let fields = self.construct_wildcard_include(&fq_ident);
+                        self.input_refs.insert(id, fq_ident);
 
                         pl::Expr {
                             kind: pl::ExprKind::Tuple(fields),
@@ -270,6 +271,43 @@ impl pl::PlFold for Resolver<'_> {
 
                 pl::Expr {
                     kind: pl::ExprKind::Tuple(exprs),
+                    ..node
+                }
+            }
+
+            pl::ExprKind::Case(cases) => {
+                let cases = cases
+                    .into_iter()
+                    .map(|case| -> Result<_> {
+                        let condition = self.fold_expr(*case.condition)?;
+                        let value = self.fold_expr(*case.value)?;
+                        Ok(pl::SwitchCase {
+                            condition: Box::new(self.column_of_input_ref(condition)?),
+                            value: Box::new(self.column_of_input_ref(value)?),
+                        })
+                    })
+                    .try_collect()?;
+
+                pl::Expr {
+                    kind: pl::ExprKind::Case(cases),
+                    ..node
+                }
+            }
+
+            pl::ExprKind::FString(items) => {
+                let items = items
+                    .into_iter()
+                    .map(|item| -> Result<_> {
+                        let mut item = pl::fold_interpolate_item(self, item)?;
+                        if let pl::InterpolateItem::Expr { expr, .. } = &mut item {
+                            **expr = self.column_of_input_ref(*expr.clone())?;
+                        }
+                        Ok(item)
+                    })
+                    .try_collect()?;
+
+                pl::Expr {
+                    kind: pl::ExprKind::FString(items),
                     ..node
                 }
             }
