@@ -269,6 +269,11 @@ pub(super) trait DialectHandler: Any + Debug {
         true
     }
 
+    /// Whether a CTE body can contain its own `WITH` clause.
+    fn supports_nested_with(&self) -> bool {
+        true
+    }
+
     /// The table a `SELECT` reads from when it has no source of its own, on
     /// dialects whose grammar requires a `FROM` clause.
     fn dummy_table(&self) -> Option<&'static str> {
@@ -446,6 +451,10 @@ impl DialectHandler for PostgresDialect {
 }
 
 impl DialectHandler for RedshiftDialect {
+    fn supports_nested_with(&self) -> bool {
+        false
+    }
+
     fn interval_quoting_style(&self, dtf: &DateTimeField) -> IntervalQuotingStyle {
         if matches!(dtf, DateTimeField::Week(_) | DateTimeField::Weeks) {
             IntervalQuotingStyle::ValueAndUnitQuoted
@@ -542,6 +551,10 @@ impl DialectHandler for SQLiteDialect {
 }
 
 impl DialectHandler for MsSqlDialect {
+    fn supports_nested_with(&self) -> bool {
+        false
+    }
+
     fn use_fetch(&self) -> bool {
         true
     }
@@ -845,6 +858,10 @@ impl DialectHandler for DuckDbDialect {
 }
 
 impl DialectHandler for OracleDialect {
+    fn supports_nested_with(&self) -> bool {
+        false
+    }
+
     // Oracle has no `LIMIT`; row limiting is `OFFSET n ROWS FETCH FIRST n ROWS ONLY`
     // https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html
     fn use_fetch(&self) -> bool {
