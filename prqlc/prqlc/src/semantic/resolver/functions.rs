@@ -423,7 +423,7 @@ impl Resolver<'_> {
                 // automatically have that namespace module searched first
                 self.current_module_path.push(name.to_string());
                 let res = self.fold_expr(expr).push_hint(format!(
-                    "perhaps you meant one of: {}",
+                    "expected one of: {}",
                     enum_tuple
                         .iter()
                         .filter_map(|expr| expr.alias.clone())

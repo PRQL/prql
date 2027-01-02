@@ -710,7 +710,7 @@ fn append_by_wrong() {
        │
        │ Help: could be any of: that.baz.bar, this.foo.bar
        │
-       │ Note: perhaps you meant one of: position, name
+       │ Note: expected one of: position, name
     ───╯
     ");
 }
