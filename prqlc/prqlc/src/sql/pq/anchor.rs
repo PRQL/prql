@@ -363,9 +363,20 @@ fn is_split_required(transform: &SqlTransform, following: &mut HashSet<String>) 
 
         // Sort will be pushed down the CTEs, so there is no point in splitting for it.
         // Super(Sort(_)) => contains_any(following, ["From", "Join", "Compute", "Aggregate"]),
+        // SQL applies LIMIT after DISTINCT, so a following Distinct needs the
+        // take in its own relation.
         Super(Take(_)) => contains_any(
             following,
-            ["From", "Join", "Compute", "Filter", "Aggregate", "Sort"],
+            [
+                "From",
+                "Join",
+                "Compute",
+                "Filter",
+                "Aggregate",
+                "Sort",
+                "Distinct",
+                "DistinctOn",
+            ],
         ),
         SqlTransform::DistinctOn(_) => contains_any(
             following,
