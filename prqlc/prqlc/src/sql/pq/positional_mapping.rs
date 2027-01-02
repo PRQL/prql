@@ -103,8 +103,11 @@ pub fn compute_positional_mappings(
                     columns.clear();
                     add_columns(&mut columns, cids);
                 }
-                Transform::Aggregate { compute, .. } => {
+                // Once the pipeline is split, the `Select` at its front already has the
+                // output columns in order.
+                Transform::Aggregate { partition, compute } if requirements.is_none() => {
                     columns.clear();
+                    add_columns(&mut columns, partition);
                     add_columns(&mut columns, compute);
                 }
                 _ => (),
