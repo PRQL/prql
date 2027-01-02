@@ -1324,33 +1324,47 @@ mod from_text {
         data: Vec<Vec<serde_json::Value>>,
     }
 
-    fn map_json_primitive(primitive: serde_json::Value) -> Literal {
+    /// Converts a JSON cell to a literal, rejecting values PRQL can't
+    /// represent rather than replacing them with `NULL`.
+    fn map_json_primitive(primitive: serde_json::Value, column: &str) -> Result<Literal, String> {
         use serde_json::Value::*;
-        match primitive {
+        Ok(match primitive {
             Null => Literal::Null,
             Bool(bool) => Literal::Boolean(bool),
-            Number(number) if number.is_i64() => Literal::Integer(number.as_i64().unwrap()),
-            Number(number) if number.is_f64() => Literal::Float(number.as_f64().unwrap()),
-            Number(_) => Literal::Null,
+            Number(number) => {
+                if let Some(int) = number.as_i64() {
+                    Literal::Integer(int)
+                } else if number.is_f64() {
+                    Literal::Float(number.as_f64().expect("checked by is_f64"))
+                } else {
+                    // Only a `u64` above `i64::MAX` is neither `i64` nor `f64`.
+                    return Err(format!(
+                        "json: value {number} in column `{column}` is outside the range of a 64-bit signed integer"
+                    ));
+                }
+            }
             String(string) => Literal::String(string),
-            Array(_) => Literal::Null,
-            Object(_) => Literal::Null,
-        }
+            Array(_) | Object(_) => {
+                return Err(format!(
+                    "json: value in column `{column}` is an array or object, which can't be represented as a column value"
+                ));
+            }
+        })
     }
 
     fn object_to_vec(
         mut row_map: HashMap<String, serde_json::Value>,
         columns: &[String],
-    ) -> Vec<Literal> {
+    ) -> Result<Vec<Literal>, String> {
         columns
             .iter()
             .map(|c| {
                 row_map
                     .remove(c)
-                    .map(map_json_primitive)
-                    .unwrap_or(Literal::Null)
+                    .map(|value| map_json_primitive(value, c))
+                    .unwrap_or(Ok(Literal::Null))
             })
-            .collect_vec()
+            .try_collect()
     }
 
     pub fn parse_json(text: &str) -> Result<RelationLiteral, String> {
@@ -1376,7 +1390,7 @@ mod from_text {
         let rows = data
             .into_iter()
             .map(|row_map| object_to_vec(row_map, &columns))
-            .collect_vec();
+            .try_collect()?;
         Ok(RelationLiteral { columns, rows })
     }
 
@@ -1400,13 +1414,16 @@ mod from_text {
             ));
         }
 
-        Ok(RelationLiteral {
-            columns,
-            rows: data
-                .into_iter()
-                .map(|row| row.into_iter().map(map_json_primitive).collect_vec())
-                .collect_vec(),
-        })
+        let rows = data
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .zip(&columns)
+                    .map(|(value, column)| map_json_primitive(value, column))
+                    .try_collect()
+            })
+            .try_collect()?;
+        Ok(RelationLiteral { columns, rows })
     }
 }
 
@@ -1415,6 +1432,43 @@ mod tests {
     use insta::{assert_snapshot, assert_yaml_snapshot};
 
     use crate::semantic::test::parse_resolve_and_lower;
+
+    /// A JSON cell PRQL can't represent is an error rather than a silent
+    /// `NULL`.
+    #[test]
+    fn test_from_text_json_unrepresentable_values() {
+        let big = r#"from_text format:json '[{"a": 18446744073709551615}]'"#;
+        assert_snapshot!(crate::tests::compile(big).unwrap_err(), @"
+        Error: While parsing rows: json: value 18446744073709551615 in column `a` is outside the range of a 64-bit signed integer
+        While parsing object: invalid type: map, expected a sequence at line 1 column 1
+        ");
+
+        let array = r#"from_text format:json '{"columns": ["a"], "data": [[[1, 2]]]}'"#;
+        assert_snapshot!(crate::tests::compile(array).unwrap_err(), @"
+        Error: While parsing rows: invalid type: map, expected a sequence at line 1 column 0
+        While parsing object: json: value in column `a` is an array or object, which can't be represented as a column value
+        ");
+
+        let object = r#"from_text format:json '[{"a": {"b": 1}}]'"#;
+        assert_snapshot!(crate::tests::compile(object).unwrap_err(), @"
+        Error: While parsing rows: json: value in column `a` is an array or object, which can't be represented as a column value
+        While parsing object: invalid type: map, expected a sequence at line 1 column 1
+        ");
+
+        // Integers within range and floats still compile.
+        let ok = r#"from_text format:json '[{"a": 9223372036854775807, "b": 1e30}]'"#;
+        assert_snapshot!(crate::tests::compile(ok).unwrap(), @"
+        WITH
+        table_0 AS (
+          SELECT
+            9223372036854775807 AS a, 1e30 AS b)
+        SELECT
+          a,
+          b
+        FROM
+          table_0
+        ");
+    }
 
     /// The `{columns, data}` JSON form matches each row to `columns` by
     /// position, so a row with too few or too many values has to be rejected,

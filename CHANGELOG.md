@@ -42,6 +42,9 @@
 - A user function declared `internal` with a different number of parameters than
   the std declaration it names now reports an error instead of crashing the
   compiler. (@prql-bot, #6794)
+- `from_text format:json` reports an error for an integer above `i64::MAX`, an
+  array or an object in a cell, rather than silently compiling it to `NULL`.
+  (@prql-bot, #6793)
 - On `sql.sqlite`, a time plus or minus an interval, such as `@10:00 + 1hours`,
   compiles to `TIME(...)` rather than `DATETIME(...)`, so it stays a time.
   (@prql-bot, #6788)
