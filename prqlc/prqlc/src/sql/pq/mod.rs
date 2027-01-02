@@ -8,7 +8,7 @@
 //!
 //! This module also contains the compiler from RQ to PQ.
 
-mod anchor;
+pub(super) mod anchor;
 pub mod ast;
 pub mod context;
 mod gen_query;
